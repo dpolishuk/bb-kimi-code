@@ -1,14 +1,16 @@
 import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
 
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
 
-const USAGE_URL = "https://api.kimi.com/coding/v1/usages";
+import {
+  resolveKimiRuntimeAuth,
+  type KimiRuntimeAuth,
+} from "./kimi-runtime-auth.js";
 
 interface UsageOptions {
   fetchImpl?: typeof fetch;
   credentials?: string;
+  runtimeAuth?: KimiRuntimeAuth;
 }
 
 type UsagePayload = Extract<ProviderUsageResult, { supported: true }>["usage"];
@@ -16,7 +18,8 @@ type UsageWindow = Extract<UsagePayload, { status: "ok" }>["windows"][number];
 
 export async function readKimiUsage(options: UsageOptions = {}): Promise<ProviderUsageResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
-  const credentials = options.credentials ?? (await readCredentialsFile());
+  const runtimeAuth = options.runtimeAuth ?? (await resolveKimiRuntimeAuth());
+  const credentials = options.credentials ?? (await readCredentialsFile(runtimeAuth.credentialPath));
   const token = readAccessToken(credentials);
   if (token === undefined) {
     return { supported: true, usage: { status: "unauthenticated" } };
@@ -24,7 +27,7 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
 
   let response: Response;
   try {
-    response = await fetchImpl(USAGE_URL, {
+    response = await fetchImpl(runtimeAuth.usageUrl, {
       headers: { authorization: `Bearer ${token}` },
     });
   } catch (error) {
@@ -57,12 +60,9 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   return { supported: true, usage: mapQuota(payload) };
 }
 
-async function readCredentialsFile(): Promise<string | undefined> {
+async function readCredentialsFile(credentialPath: string): Promise<string | undefined> {
   try {
-    return await readFile(
-      join(homedir(), ".kimi-code", "credentials", "kimi-code.json"),
-      "utf8",
-    );
+    return await readFile(credentialPath, "utf8");
   } catch {
     return undefined;
   }
