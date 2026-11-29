@@ -1,5 +1,15 @@
 # Directory Update Log
 
+## 2026-11-28
+
+* **Fix**: scoped Kimi OAuth credentials больше не скрывают health/usage в bb.
+  Корень — `kimi-code-env-<hash>.json` вместо legacy `kimi-code.json`; добавлен
+  общий runtime-auth resolver по `kimi provider list --json`, configured usage
+  base URL, safe fallback и bounded process. RED включал второй реальный дефект —
+  JSON text процесса не парсился; GREEN: 80 unit passed, live maintenance и
+  реальные health `ready` / usage `ok`. Подробности — в
+  [инциденте](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
+
 ## 2026-11-24
 
 * **Fork (v0.2.20)**: running/tip fork восстанавливается через существующий get-bb/bb#7231
