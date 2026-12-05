@@ -188,3 +188,34 @@
   progress-JSON у Agent и прочих не-command тулколлов остаётся — в диалекте
   нет хука для их progress-текста, нужна точка в bb core
   (`packages/provider-bridge-acp`, `extractAcpToolCallOutputText`).
+
+* **Fix+Verify (br-xi4.5, turn progress/failures)**: Kimi 2.9.0 #5357 (failed
+  turn → JSON-RPC ошибка вместо bare end_turn) и #5417 (retry progress)
+  работают в bb через существующий SDK-путь без изменений кода — доказано
+  детерминированными тестами и живьём: typed `provider/error` + `turn/completed
+  failed` без пустого успеха; retry-статус виден текстом в turn'е до ответа
+  (SDK не advertise `session.notices`, Kimi шлёт agent_message_chunk fallback —
+  для bb это правильное состояние, `notice` упал бы в provider/unhandled).
+  #5525 (live output бегущей команды status-less `tool_call_update`) потребовал
+  новый `src/live-output-shim.ts`: SDK (0.6.138 и 0.6.231 — апгрейд не решает)
+  принимает снапшоты только со `status:"in_progress"`; шим добавляет его точно
+  в эту форму, дальше штатные `command.outputSnapshot` + `diffCumulativeText`
+  стримят output без дубликатов. Композиция: `node -e <busy> -- node -e
+  <fs-write> -- node -e <live-output> -- kimi acp`. Точные проводные формы
+  сняты с живого 2.9.0 через новый bounded OpenAI-совместимый model double
+  (`fixtures/openai-model-double.ts`, изолированный KIMI_CODE_HOME, managed-
+  аккаунт не используется, токены не тратятся). RED (нет outputDelta) → GREEN
+  3/3 детерминированных, 22 unit шима, live 2.9.0 source+dist 3/3 (retry:
+  статус до «Recovered.», 3 запроса; failure: typed error, 3 запроса при
+  max_attempts_per_step=3; live output пришёл пока команда ещё бежала),
+  replay fixture `recordings/live-command-output.ndjson` 4/4. Контраст 2.7.3:
+  все три RED (молчаливый retry, пустой успех, нет live output) — версионный
+  gate для br-xi4.6. Quota gate СОХРАНЁН: #5357-ошибки не несут recovery
+  hints, gate — единственный источник typed `rateLimited` с reset-временем.
+  `npm test` 163 passed (два baseline scoped-OAuth из PR #15 не затронуты),
+  typecheck/build чистые, bridge-наборы зелёные на dist. Real-bb daemon smoke
+  заблокирован топологией (bb-сервер remote, local-path install не читает
+  checkout; git-install требует push; 2.9.0 в демоне — scope rollout
+  br-xi4.6): заменено live-прогоном байт-идентичного dist/host.js артефакта
+  через реальный bridge-протокол. Подробности и границы — в
+  [инциденте](incidents/2026-12-05-kimi-turn-progress-and-failures.md).

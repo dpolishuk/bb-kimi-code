@@ -68,3 +68,27 @@ by the plugin's fs-write shim in a synthesized edit tool call carrying the
 real path, so bb opens a bounded turn and shows the change with its real
 diff instead of dropping it to an unhandled provider event; a failed write
 shows as a failed file change. `BB_KIMI_FS_WRITE_SHIM=0` turns the shim off.
+
+## Turn progress and failures (Kimi 2.9.0)
+
+Verified against CLI 2.9.0 (2.7.3 lacks all three behaviors):
+
+- **Failed turns are typed errors.** A model request that fails after the
+  turn started rejects the prompt with a JSON-RPC error (`-32603`,
+  `data.code` like `provider.api_error`), so bb fails the turn with a visible
+  provider error carrying Kimi's real reason — not an empty successful turn
+  with "The agent ended the turn without replying".
+- **Retry progress stays visible.** While the engine retries a failed model
+  request, the turn streams "Model request failed; retrying (attempt N) ·
+  <delay> · <status> · <message>" as assistant-visible text before the
+  recovered answer (bb does not advertise ACP session notices, so Kimi uses
+  the message fallback).
+- **Long commands stream output live.** With no editor terminal (bb's case),
+  a running command's cumulative output reaches bb while the command runs,
+  and the final result is not duplicated. The plugin's live-output shim adds
+  the `in_progress` status the pinned SDK requires to Kimi's status-less
+  snapshots; `BB_KIMI_LIVE_OUTPUT_SHIM=0` turns the shim off.
+
+These need CLI 2.9.0 on the host; older CLIs keep the previous behavior
+(silent retries, output only after the command ends, empty successful turns
+on failure).

@@ -32,6 +32,21 @@
 //                  produced for hidden background turns (bb thread
 //                  thr_n2k3j2q4y9: 41 thread-scoped acp/fs/write
 //                  provider/unhandled events)
+//   fail-turn      every prompt is rejected with the exact Kimi 2.9.0
+//                  failed-turn error (PR #5357): -32603 carrying the engine's
+//                  message and its code in data.code, instead of the 2.7.3
+//                  bare end_turn that bb rendered as an empty successful turn
+//   retry-progress the prompt first streams the exact #5417 retry-status
+//                  fallback text as an agent_message_chunk (the SDK advertises
+//                  no clientCapabilities.session.notices, so Kimi falls back
+//                  to assistant-visible text), then answers and ends the turn
+//   live-output    the prompt opens an execute tool call, streams the
+//                  argument echo, then sends #5525 live-output snapshots —
+//                  status-less tool_call_update notifications whose content is
+//                  the cumulative command output — then closes the call with
+//                  the final output and answers. Snapshot pacing is
+//                  FAKE_KIMI_LIVE_OUTPUT_DELAY_MS apart so tests can assert
+//                  output arrives before the call completes
 //
 // Every session/prompt appends one line to FAKE_KIMI_PROMPT_LOG (when set) so
 // tests can count how many prompts actually reached the agent. Every
@@ -55,6 +70,9 @@ const fsWriteDelayMs = Number.parseInt(process.env.FAKE_KIMI_FS_WRITE_DELAY_MS ?
 const fsWritePath = process.env.FAKE_KIMI_FS_WRITE_PATH ?? "";
 const fsWriteContent = process.env.FAKE_KIMI_FS_WRITE_CONTENT ?? "written by fake kimi\n";
 const fsWriteLog = process.env.FAKE_KIMI_FS_WRITE_LOG;
+const liveOutputDelayMs = Number.parseInt(process.env.FAKE_KIMI_LIVE_OUTPUT_DELAY_MS ?? "150", 10);
+const liveOutputFirst = process.env.FAKE_KIMI_LIVE_OUTPUT_FIRST ?? "ready\n";
+const liveOutputSecond = process.env.FAKE_KIMI_LIVE_OUTPUT_SECOND ?? "ready\nstill running\n";
 const sessionId = "fake-kimi-session-1";
 
 let promptCount = 0;
@@ -122,6 +140,76 @@ function sendToolCallUpdate(update) {
   });
 }
 
+// The exact failed-turn rejection Kimi 2.9.0 sends for a model request that
+// failed after the turn started (PR #5357), probed on the live wire with a
+// bounded 503 model double: -32603 with the provider's message and the engine
+// code in data.code. 2.7.3 answered the same failure with a bare end_turn,
+// which bb rendered as an empty successful turn.
+const FAILED_TURN_ERROR = {
+  code: -32603,
+  message: "The example service is not ready yet.",
+  data: { code: "provider.api_error" },
+};
+
+// The exact #5417 fallback text for clients that do not advertise
+// clientCapabilities.session.notices (the pinned SDK does not): the retry
+// status arrives as an ordinary assistant-visible chunk.
+const RETRY_PROGRESS_TEXT =
+  "\n\nModel request failed; retrying (attempt 2) · in 1s · rate_limit · 429 · The example service is not ready yet.\n\n";
+
+function runLiveOutputPrompt(request) {
+  const toolCallId = "0:bash-1";
+  const rawInput = { command: "printf 'ready\\n'; sleep 5" };
+  // Probed on kimi 2.9.0 (kimi-live.progress.test.ts): the open carries the
+  // first argument snapshot, an in_progress update then carries rawInput, the
+  // #5525 live snapshots arrive status-less while the command runs, and the
+  // terminal update repeats the final output as content plus a string
+  // rawOutput.
+  sendToolCallUpdate({
+    sessionUpdate: "tool_call",
+    toolCallId,
+    title: "Bash",
+    kind: "execute",
+    status: "pending",
+    content: [{ type: "content", content: { type: "text", text: JSON.stringify(rawInput).slice(0, 12) } }],
+  });
+  sendToolCallUpdate({
+    sessionUpdate: "tool_call_update",
+    toolCallId,
+    status: "in_progress",
+    title: "Running: printf 'ready\\n'; sleep 5",
+    rawInput,
+    content: [{ type: "content", content: { type: "text", text: JSON.stringify(rawInput) } }],
+  });
+  // #5525 live output: status-less tool_call_update notifications carrying the
+  // cumulative command output while the command is still running.
+  setTimeout(() => {
+    sendToolCallUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      content: [{ type: "content", content: { type: "text", text: liveOutputFirst } }],
+    });
+  }, liveOutputDelayMs);
+  setTimeout(() => {
+    sendToolCallUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      content: [{ type: "content", content: { type: "text", text: liveOutputSecond } }],
+    });
+  }, liveOutputDelayMs * 2);
+  setTimeout(() => {
+    sendToolCallUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId,
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: liveOutputSecond } }],
+      rawOutput: liveOutputSecond,
+    });
+    sendChunk("The command finished.");
+    send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
+  }, liveOutputDelayMs * 3);
+}
+
 function handleFsWriteResponse(message) {
   const id = String(message.id);
   const path = pendingFsWrites.get(id);
@@ -166,6 +254,20 @@ function handlePrompt(request) {
   }
   if (mode === "agent-turn" && Date.now() < agentTurnBusyUntil) {
     send({ jsonrpc: "2.0", id: request.id, error: BUSY_ERROR });
+    return;
+  }
+  if (mode === "fail-turn") {
+    send({ jsonrpc: "2.0", id: request.id, error: FAILED_TURN_ERROR });
+    return;
+  }
+  if (mode === "retry-progress") {
+    sendChunk(RETRY_PROGRESS_TEXT);
+    sendChunk("Recovered.");
+    send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  if (mode === "live-output") {
+    runLiveOutputPrompt(request);
     return;
   }
   if (mode === "fs-write-merged") {

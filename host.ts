@@ -4,6 +4,7 @@ import { suppressHarnessAgentTitlesOnBridge } from "./src/agent-title-filter.js"
 import { routeKimiLaunchesThroughBusyShim } from "./src/busy-shim.js";
 import { kimiAcpDialect } from "./src/dialect.js";
 import { routeKimiLaunchesThroughFsWriteShim } from "./src/fs-write-shim.js";
+import { routeKimiLaunchesThroughLiveOutputShim } from "./src/live-output-shim.js";
 import { mapPlanPromptMode } from "./src/prompt-mode.js";
 import { gateQuotaExhaustedTurns } from "./src/quota-gate.js";
 
@@ -33,9 +34,22 @@ registerAcpDialect(kimiAcpDialect);
 // writes close as failed fileChanges. BB_KIMI_FS_WRITE_SHIM=0 disables it
 // (tests, recordings).
 //
-// The composed launch spec is `node -e <busy> -- node -e <fs-write> -- kimi
-// acp`: the agent's wire passes through the fs-write shim first, then the
-// busy shim, before the SDK.
+// The live-output shim normalizes Kimi 2.9.0's #5525 live command output:
+// with no client terminal capability (the SDK advertises terminal: false) a
+// running command's cumulative output arrives as tool_call_update
+// notifications with NO status field, which the pinned SDK (0.6.138 through
+// 0.6.231) only surfaces when the update itself says "in_progress" — so the
+// snapshots were suppressed mid-turn and bb showed output only after the
+// command ended. The shim adds status "in_progress" to exactly that shape
+// (status-less tool_call_update with a text content part); the SDK's own
+// command.outputSnapshot + cumulative-diff machinery then streams the output
+// live without duplicating the final result. BB_KIMI_LIVE_OUTPUT_SHIM=0
+// disables it (tests, recordings).
+//
+// The composed launch spec is `node -e <busy> -- node -e <fs-write> -- node
+// -e <live-output> -- kimi acp`: the agent's wire passes through the
+// live-output shim first, then the fs-write shim, then the busy shim, before
+// the SDK.
 //
 // The quota gate checks turn/start against Kimi's usage windows: kimi's
 // acp-server answers a quota-exhausted (429) prompt with a bare end_turn and
@@ -49,11 +63,14 @@ registerAcpDialect(kimiAcpDialect);
 export const experimental_providerBridge = suppressHarnessAgentTitlesOnBridge(
   gateQuotaExhaustedTurns(
     mapPlanPromptMode(
-      routeKimiLaunchesThroughFsWriteShim(
-        routeKimiLaunchesThroughBusyShim(acpProviderBridge, {
-          enabled: process.env.BB_KIMI_BUSY_SHIM !== "0",
-        }),
-        { enabled: process.env.BB_KIMI_FS_WRITE_SHIM !== "0" },
+      routeKimiLaunchesThroughLiveOutputShim(
+        routeKimiLaunchesThroughFsWriteShim(
+          routeKimiLaunchesThroughBusyShim(acpProviderBridge, {
+            enabled: process.env.BB_KIMI_BUSY_SHIM !== "0",
+          }),
+          { enabled: process.env.BB_KIMI_FS_WRITE_SHIM !== "0" },
+        ),
+        { enabled: process.env.BB_KIMI_LIVE_OUTPUT_SHIM !== "0" },
       ),
     ),
     { enabled: process.env.BB_KIMI_QUOTA_GATE !== "0" },

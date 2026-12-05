@@ -31,6 +31,8 @@ okf_version: "0.2"
 
 # Инциденты
 
+* [Kimi 2.9.0 failed turns / retry progress / live command output в bb](incidents/2026-12-05-kimi-turn-progress-and-failures.md) — #5357/#5417 работают через существующий SDK-путь (typed provider/error + failed turn; retry-статус текстом до ответа), #5525 потребовал live-output wire-шим (status-less tool_call_update → in_progress); live 2.9.0 source+dist против локального model double, replay fixture; quota gate сохранён (typed ошибки без recovery hints).
+
 * [Автономные fs/write без открытого turn'а терялись в provider/unhandled](incidents/2026-12-05-kimi-autonomous-fs-write-visibility.md) — SDK пишет файл, но не открывает agent turn для fs/write; fix v0.2.21: fs-write wire-шим оборачивает turn-less запись в синтезированный edit tool_call, SDK мержит её в native fileChange в bounded turn'е; live 2.9.0 + replay fixture.
 
 * [Kimi 2.9.0 стримит autonomous turns в bb; 2.7.3 — скрытые turn'ы и пустые успехи](incidents/2026-12-05-kimi-290-autonomous-turns-verified.md) — живая проверка #5447/#5586 через плагин: notification/Stop-hook/cron turn'ы приходят как одиночные нативные bb-turn'ы, промпт во время них busy-ретраится и отвечается ровно раз; на 2.7.3 те же сценарии дают фильтрацию и пустые успехи со скрытой очередью.

@@ -94,6 +94,24 @@ BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/usr/local/bin/kimi \
 busy-retry промпта внутри него) покрывает `kimi-autonomous.bridge.test.ts`
 на фейковом ACP-агенте в обычном `npm test`.
 
+Прогресс и сбои turn'ов (#5357/#5417/#5525) проверяются против локального
+OpenAI-совместимого model double (`fixtures/openai-model-double.ts`,
+изолированный `KIMI_CODE_HOME` с фейковым провайдером — токены managed-
+аккаунта не тратятся): typed failed turn, видимый retry-статус и live output
+бегущей команды, на source и dist:
+
+```
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/tmp/kimi-290/kimi \
+  npx vitest run kimi-live.progress.test.ts
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/tmp/kimi-290/kimi \
+  BB_KIMI_HOST_ENTRY=./dist/host.js npx vitest run kimi-live.progress.test.ts
+```
+
+Детерминированный уровень без живого kimi — `kimi-progress.bridge.test.ts`
+(режимы `fail-turn` / `retry-progress` / `live-output` фейкового агента) и
+`live-output-shim.test.ts` в обычном `npm test`; replay —
+`fixtures-progress.test.ts` по `recordings/live-command-output.ndjson`.
+
 ## 4. Record/replay паритет (для bridge с реальным провайдером)
 
 - Запись: запустить host-демон с `BB_PROVIDER_BRIDGE_RECORD_DIR=<dir>` и прогнать тред на провайдере; bridge с дочерним CLI дополнительно вызывает `experimental_recordProviderChildIo` сразу после `spawn()`.[^providers-ref]
