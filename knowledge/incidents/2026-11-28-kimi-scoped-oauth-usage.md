@@ -6,7 +6,7 @@ status: verified
 created: 2026-11-28
 verified:
   by: kimi-code
-  at: "2026-11-28T15:17:27Z"
+  at: "2026-12-05T23:07:35Z"
 stale_after: "2027-02-28"
 sources:
   - id: kimi-auth-source
@@ -18,6 +18,9 @@ sources:
   - id: live-verification
     resource: kimi-runtime-auth.test.ts, kimi-live.maintenance.test.ts и direct provider/health/provider/usage probe, 2026-11-28
     title: Scoped OAuth health/usage RED→GREEN и реальные live окна
+  - id: discovery-bounds-verification
+    resource: kimi-runtime-auth.test.ts (process-boundary doubles), dialect.test.ts (hermetic maintenance), kimi-live.maintenance/quota-gate/autonomous на Kimi 2.9.0, 2026-12-05
+    title: Bounded discovery (deadline+SIGKILL), TTL-кэш и герметичные тесты — br-xi4.8
 ---
 
 # Scoped Kimi OAuth credentials ломают health и usage в bb
@@ -71,3 +74,42 @@ Provider Usage federation (`provider-usage.v1`) не меняется.
 
 Изменение проверено на scoped file-based OAuth. Keyring storage по-прежнему
 использует legacy fallback и не получает собственного читателя в этом fix.
+
+## Аддендум 2026-12-05 (br-xi4.8): bounded discovery и TTL-кэш
+
+Ревью remediation-эпика выявило два дефекта первой реализации resolver'а;
+оба закрыты без изменения scoped-OAuth семантики:
+
+- **Неограниченный timeout.** `readKimiProviderList` слал SIGTERM по
+  дедлайну, но promise завершался только по `close`/`error`: процесс,
+  игнорирующий SIGTERM, вешал discovery навсегда (RED-проба: тест упал по
+  15-секундному таймауту). Теперь promise отклоняется ровно в дедлайн
+  (default 5 s), SIGKILL следует через короткий grace period (default
+  250 ms, тот же путь и на output-cap 1 MiB), поздний `close(0)` с валидным
+  payload игнорируется, listener'ы и таймеры освобождаются.
+- **Spawn на каждый вызов.** Каждый turn/start (quota gate), provider/usage
+  и provider/health запускал `kimi provider list --json` заново. Теперь
+  `createKimiRuntimeAuthResolver` кэширует сырой payload discovery на TTL
+  5 минут: конкурентные вызовы делят один in-flight процесс, смена
+  `PATH`/`HOME`/`KIMI_CODE_HOME` инвалидирует немедленно (fingerprint),
+  неудачный discovery не кэшируется (следующий вызов повторяет попытку, как
+  до кэша). Кэшируется только provider discovery — результаты usage API по-
+  прежнему запрашиваются на каждый вызов. Per-call seam `readProviderList`
+  (исходный контракт PR #15) обходит кэш полностью.
+
+Попутно герметизированы тесты: maintenance-тесты dialect раньше читали
+реальные `~/.kimi-code` credentials и запускали настоящий kimi (SDK
+`HostToolchain` подмешивает `/usr/local/bin` и shell-PATH в PATH ребёнка,
+поэтому пустой stub PATH не изолирует — изолирует fake `kimi` первым в
+PATH); live Stop-hook тест копировал реальный `config.toml` verbatim,
+хотя тот содержит `api_key` — теперь копия проходит через
+`sanitizeKimiConfigToml` (fixtures/kimi-config.ts), вырезающий строки с
+secret-ключами; credential-хранилища по-прежнему только symlink'ятся.
+
+Проверка аддендума: RED-пробы (hang по SIGTERM-ignore, credential-less
+падения dialect) → GREEN; 17/17 runtime-auth, 33/33 dialect, полный
+`npm test` 165 passed / 0 failed идентично на host и с пустым `HOME`;
+`npm run typecheck` и `bb plugin build` чистые; live на Kimi 2.9.0:
+maintenance (health ready + usage окна scoped-аккаунта), quota-gate
+(typed `rateLimited`) и Stop-hook autonomous turn на санитизированном
+конфиге — зелёные.

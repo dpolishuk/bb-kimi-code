@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
+import { sanitizeKimiConfigToml } from "./fixtures/kimi-config.js";
 import { kimiCommand, kimiLaunchSpec, probeKimiVersion } from "./kimi-live.harness.js";
 
 // Live verification of MoonshotAI/kimi-code#5447 and #5586 through the actual
@@ -317,11 +318,16 @@ function realKimiHome(): string {
 function setupStopHookHome(): string {
   const home = mkdtempSync(join(tmpdir(), "bb-kimi-hook-home-"));
   const realHome = realKimiHome();
-  // The real config.toml carries no secrets (OAuth uses file storage), so it
-  // is copied verbatim and extended with the test hook. Credentials, oauth
-  // state and the region marker are symlinked, never copied, so the installed
-  // CLI's login keeps working and no secret content is duplicated.
-  const config = readFileSync(join(realHome, "config.toml"), "utf8");
+  // The real config.toml can carry a provider api_key, so it is never copied
+  // verbatim: secret-bearing lines are stripped and the remaining provider,
+  // model and oauth settings are extended with the test hook. Credentials,
+  // oauth state and the region marker are symlinked, never copied, so the
+  // installed CLI's login keeps working and no secret content is duplicated.
+  // On an api_key-only host the sanitized config deliberately fails auth
+  // instead of leaking the key into a temp dir.
+  const config = sanitizeKimiConfigToml(
+    readFileSync(join(realHome, "config.toml"), "utf8"),
+  );
   const hookScript = join(home, "stop-hook.cjs");
   writeFileSync(
     hookScript,

@@ -2,6 +2,29 @@
 
 ## 2026-12-05
 
+* **Remediation (br-xi4.8, bounded discovery + герметичные тесты)**:
+  `readKimiProviderList` больше не висит на процессе, игнорирующем SIGTERM, —
+  promise отклоняется ровно в дедлайн (5 s), SIGKILL через 250 ms grace
+  (тот же путь на output-cap 1 MiB), поздний output после settlement
+  игнорируется; RED-проба висла до 15-секундного таймаута. Discovery
+  (`kimi provider list --json`) кэшируется на 5 минут через
+  `createKimiRuntimeAuthResolver`: coalescing конкурентных вызовов,
+  инвалидация по смене `PATH`/`HOME`/`KIMI_CODE_HOME`, неудачи не
+  кэшируются; кэшируется только discovery, не usage API; PR #15 seam
+  `readProviderList` обходит кэш. Maintenance-тесты dialect герметизированы
+  (temp HOME + fake `kimi` первым в PATH — SDK HostToolchain подмешивает
+  `/usr/local/bin` в PATH ребёнка, пустой stub не изолирует): credential-less
+  RED (2 падения с пустым HOME) → GREEN, весь `npm test` 165 passed / 0
+  failed идентично с пустым `HOME` и на host. Live Stop-hook тест больше не
+  копирует реальный `config.toml` verbatim (содержит `api_key`):
+  `sanitizeKimiConfigToml` (fixtures/kimi-config.ts) вырезает secret-ключи
+  (на реальном конфиге: 3 строки `api_key`, oauth/models/default_model
+  сохранены), credentials по-прежнему только symlink'ятся. Typecheck/build
+  чистые; live Kimi 2.9.0: maintenance (scoped health+usage), quota-gate
+  (typed `rateLimited`), Stop-hook autonomous turn на санитизированном
+  конфиге — зелёные. Подробности — в
+  [аддендуме инцидента scoped OAuth](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
+
 * **Remediation (br-xi4.7, консолидация wire-шимов)**: три вложенных
   `node -e` процесса (busy → fs-write → live-output) заменены одним
   self-contained нормализатором `src/wire-shim.ts`
