@@ -41,6 +41,8 @@ okf_version: "0.2"
 
 * [Kimi background Agent запуски теряют background-семантику](incidents/2026-12-05-kimi-background-agent-status.md) — dialect игнорировал `run_in_background`; fix сохраняет флаг и thread-scoped delegation completion, не смешивая его с отдельным Kimi autonomous-turn дефектом.
 
+* [Scoped Kimi OAuth ломают health и usage](incidents/2026-11-28-kimi-scoped-oauth-usage.md) — Kimi environment-scoped credential filename против legacy hardcoded path; shared resolver читает managed `oauth.key` и configured base URL, health/usage live GREEN.
+
 * [Kimi ACP fallback-тайтлы подхватывают system instructions bb](incidents/2026-11-24-kimi-acp-harness-titles.md) — Kimi режет prefix объединённого ACP prompt в replaceable title; outermost bridge-фильтр подавляет только harness-derived agent titles, оставляя bb title/fallback и genuine Kimi titles.
 
 * [Shadowing бинаря kimi: «Thinking On» вместо уровней](incidents/2026-10-20-shadowed-kimi-binary.md) — bb daemon запускал старый kimi-cli 0.23.5 из Homebrew вместо Kimi Code 2.x; диагностика через bb.db и пробы.

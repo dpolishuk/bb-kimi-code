@@ -2,16 +2,21 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import {
+  resolveKimiRuntimeAuth,
+  type KimiRuntimeAuth,
+} from "./kimi-runtime-auth.js";
+
 export interface KimiAccountInput {
   credentials: string | undefined;
   configToml: string | undefined;
   now: number;
 }
 
-// `~/.kimi-code/credentials/kimi-code.json` is a bare OAuth token set:
+// Kimi OAuth token files contain a bare token set:
 // { access_token, refresh_token?, expires_at (epoch seconds), scope,
-// token_type, expires_in }. Verified 2026-10-20 against CLI 2.2.0. The access
-// token JWT carries no email claim, so the account email is always null.
+// token_type, expires_in }. The access token JWT carries no email claim, so the
+// account email is always null.
 export function readKimiAccount(
   input: KimiAccountInput,
 ): { email: string | null } | null {
@@ -64,12 +69,15 @@ function hasConfiguredApiKey(configToml: string | undefined): boolean {
   return /^\s*api_key\s*=\s*"[^"]+"/m.test(configToml);
 }
 
-export async function readKimiAccountFromDisk(): Promise<{
+export async function readKimiAccountFromDisk(options: {
+  runtimeAuth?: KimiRuntimeAuth;
+} = {}): Promise<{
   email: string | null;
 } | null> {
   const home = homedir();
+  const runtimeAuth = options.runtimeAuth ?? (await resolveKimiRuntimeAuth());
   const [credentials, configToml] = await Promise.all([
-    readFile(join(home, ".kimi-code", "credentials", "kimi-code.json"), "utf8").catch(
+    readFile(runtimeAuth.credentialPath, "utf8").catch(
       () => undefined,
     ),
     readFile(join(home, ".kimi-code", "config.toml"), "utf8").catch(
