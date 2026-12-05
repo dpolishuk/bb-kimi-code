@@ -75,3 +75,20 @@ turn. Они tracked в epic `br-xi4`, tasks 2–5; busy-error mismatch закр
 [task 2](2026-12-05-kimi-busy-turn-agent-busy.md). Kimi #5447 содержит upstream
 fix для background-notification turns, но совместимость с bb должна проверяться
 отдельным live-сценарием до rollout.
+
+## Аддендум 2026-12-05 (br-xi4.6 rollout)
+
+Real-bb проверка на 2.9.0 (thread `thr_ybdvxtfcyn`) показала, что первичный fix
+не покрывал реальный провод: launch-update для `run_in_background` Agent несёт
+title `"Launching background <type> agent: <description>"` (префикс
+`"Launching background"` при `args.run_in_background === true` — подтверждено
+в бинарях 2.7.3 и 2.9.0), а паттерн принимал только foreground-форму
+`"Launching <type> agent: …"`. Реальные фоновые запуски проваливались в generic
+classifier → `background: false`. Live-тест task 1 использовал foreground
+запуск, а regression — foreground title с background rawInput, поэтому дыра не
+была поймана. Fix v0.2.21: опциональный инфикс `(?:background )?` в
+launch-title паттерне + regression с реальной wire-формой 2.9.0 через
+настоящий ассемблер. Проверено в real bb (thread `thr_vb2s9rqdtg`):
+`item/delegation/completed` на thread scope с `background: true` и подписями
+Launching/Launched subagent. Подробности — в
+[rollout-инциденте](2026-12-05-kimi-rollout-real-bb-verification.md).

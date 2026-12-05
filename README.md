@@ -48,7 +48,20 @@ Everything Kimi Code exposes over ACP works in bb:
 - **Approvals** — gated by bb permission modes (`accept-edits`, `full`);
   Kimi Code's AskUserQuestion arrives as an approval with options.
 - **Subagents and swarms** — `Agent` calls appear as delegation rows;
-  `AgentSwarm` appears as a workflow with one entry per swarm item.
+  `AgentSwarm` appears as a workflow with one entry per swarm item. Background
+  (`run_in_background`) launches keep their background semantics: launch
+  labels, and a thread-scoped completion when the detached result arrives.
+- **Background and autonomous turns** — engine-started turns (background-task
+  notifications, Stop-hook continuations, scheduled cron jobs) stream into bb
+  as ordinary turns instead of running invisibly (requires Kimi Code 2.9.0).
+- **Busy handling** — a prompt sent while Kimi is mid-turn is retried within
+  the same bb turn instead of dying instantly; a persistent busy ends as a
+  visible provider error with Kimi's real reason, never an empty success.
+- **Live command output** — a running command's output streams into bb while
+  the command runs, without duplicating the final result (requires 2.9.0).
+- **Failed turns and retry progress** — a turn that fails after retries ends
+  as a typed provider error carrying Kimi's reason, and the engine's
+  "retrying (attempt N)" progress stays visible in the turn (requires 2.9.0).
 - **Image input** — local images are sent as ACP image blocks.
 - **Skills** — `.kimi-code/skills` and `.agents/skills` are discovered for
   user and project roots.
@@ -64,11 +77,35 @@ Known limits (protocol- or product-level, not plugin bugs): no video input
 (ACP has no video content block), and MCP servers are configured by Kimi Code
 itself.
 
+## Compatibility
+
+Verified support boundaries for this release (0.2.21):
+
+| Component | Version | Notes |
+| --- | --- | --- |
+| bb | >= 0.46 | desktop app or `npx bb-app@latest` |
+| `@get-bb/plugin-sdk` | 0.6.138 (pinned) | the ACP bridge kit the plugin builds against |
+| Kimi Code CLI | **2.9.0 required** for the reliability behaviors | autonomous-turn streaming (#5447/#5586), typed failed turns (#5357), retry progress (#5417), live command output (#5525) |
+
+On Kimi Code 2.7.3 and earlier the plugin still works, but the behaviors that
+depend on those upstream fixes are absent: engine-started turns stay hidden,
+prompts sent during them get a premature empty success with the prompt
+silently queued, model-request retries are silent, command output appears
+only after the command ends, and failed model requests end as empty
+`end_turn` turns. The plugin's quota guard (typed rate-limit error with the
+reset time) works on all supported versions.
+
+The plugin adds its own wire shims on top of the pinned SDK (no SDK upgrade
+needed): `turn.agent_busy` → `session_busy` translation, turn-less
+`fs/write_text_file` visibility, and live-output status normalization. Each
+has a `BB_KIMI_*=0` kill switch (see the bundled `kimi-code` skill).
+
 ## Requirements
 
 - [bb](https://github.com/get-bb/bb) >= 0.46 (desktop app or `npx bb-app@latest`)
-- [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) on every host you
-  want to run it on — or let bb install it for you from the provider card
+- [Kimi Code CLI](https://github.com/MoonshotAI/kimi-code) **2.9.0** on every
+  host you want the verified reliability behaviors on (see Compatibility) —
+  or let bb install it for you from the provider card
 - Sign in on each host: `kimi login`
 
 ## Install

@@ -69,6 +69,46 @@ real path, so bb opens a bounded turn and shows the change with its real
 diff instead of dropping it to an unhandled provider event; a failed write
 shows as a failed file change. `BB_KIMI_FS_WRITE_SHIM=0` turns the shim off.
 
+## Background and autonomous turns (Kimi 2.9.0)
+
+Verified against CLI 2.9.0 (2.7.3 hides these turns and returns premature
+empty successes):
+
+- **Background Agent launches keep background semantics.** `run_in_background:
+  true` launches surface as delegation rows with `Launching subagent` /
+  `Launched subagent` labels and complete on thread scope when the detached
+  result arrives. (2.9.0 titles the launch update "Launching background
+  <type> agent: …"; the plugin's dialect recognizes both that and the
+  foreground "Launching <type> agent: …" form.)
+- **Engine-started turns stream as ordinary bb turns.** Background-task
+  completion notifications, blocking Stop-hook continuations, and scheduled
+  cron jobs each arrive as exactly one bounded native bb turn (long thinking
+  pauses can split one engine turn into a few bounded bb turns at the quiet
+  window — no content is duplicated).
+- **File writes from background agents stay visible.** A subagent write that
+  arrives with no open turn is wrapped by the fs-write shim into a bounded
+  turn with a native fileChange (real diff) instead of an unhandled provider
+  event.
+
+## Busy prompts
+
+A prompt sent while Kimi is mid-turn (including during an autonomous turn) is
+not lost and not answered with an empty success:
+
+- During a regular or notification turn the engine rejects the concurrent
+  prompt (`-32600` / `turn.agent_busy`); the plugin's busy shim translates
+  that exact shape to the `session_busy` form the pinned SDK retries, so the
+  prompt is delivered once the running turn finishes — answered exactly once,
+  in the same bb turn. A persistent busy ends as a visible provider error
+  with Kimi's real reason. `BB_KIMI_BUSY_SHIM=0` turns the shim off.
+- **Limitation (cron turns):** a prompt sent *during a scheduled cron turn*
+  is held by Kimi's ACP server without a rejection and without a response
+  while recurring cron fires keep the session busy — the bb turn stays open
+  with no error and no further updates until the cron activity stops (stop
+  the thread or delete the cron job to recover). This is upstream engine
+  behavior (the prompt is queued, not rejected, so the busy shim does not
+  apply); avoid steering into a thread while a frequent cron job is active.
+
 ## Turn progress and failures (Kimi 2.9.0)
 
 Verified against CLI 2.9.0 (2.7.3 lacks all three behaviors):

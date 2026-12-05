@@ -2,6 +2,28 @@
 
 ## 2026-12-05
 
+* **Rollout (br-xi4.6, v0.2.21)**: reliability-фиксы epic `br-xi4` выкачены и
+  проверены в реальном bb. Плагин `kimi-code@0.2.21` установлен из git-ветки
+  (remote-сервер; резолв `e511b92e374a`, source/dist согласованы), Kimi 2.9.0
+  на обоих подключённых хостах через официальный install-скрипт с пином
+  (reversible бэкапы, креды не тронуты). Baseline: в ветку влит существующий
+  PR #15 (scoped OAuth) — suite полностью зелёный (174 passed). Real-bb
+  сценарии (изолированные треды, нативные события): live command output без
+  дубликатов, background Agent + file, no-turn write через fs-write shim
+  (bounded turn, 0 provider/unhandled), retry progress до ответа (3 запроса
+  к double), typed failed turn без пустого успеха. Найден и исправлен
+  (TDD, commit `e511b92`) дефект: launch-title `"Launching background <type>
+  agent: …"` не матчился dialect-паттерном → background delegation теряла
+  флаг; regression через настоящий ассемблер + real-bb `background: true` на
+  thread scope. Live на установленном 2.9.0 (source и dist): conformance
+  16/16, delegation, fs-write, progress, autonomous 5/5, busy. Ограничение:
+  промпт во время cron-turn'а удерживается движком без отказа (upstream,
+  `br-nut`) — не пустой успех, recovery через stop/delete cron. Обновлены
+  README (Compatibility matrix), SKILL.md (background/busy/cron-limit),
+  инциденты (background + busy аддендумы, новый rollout-инцидент).
+  Подробности — в
+  [rollout-инциденте](incidents/2026-12-05-kimi-rollout-real-bb-verification.md).
+
 * **Fix (br-xi4.4, file visibility)**: автономные `fs/write_text_file` без
   открытого turn'а больше не тонут в thread-scoped `provider/unhandled` (41
   событие в thr_n2k3j2q4y9). Живое доказательство на 2.9.0 до fix: in-turn edit
