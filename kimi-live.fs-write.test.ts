@@ -269,7 +269,9 @@ itLive("surfaces an in-turn edit as exactly one native fileChange (no duplicate 
     expect(changes[0]).toMatchObject({ scope: { kind: "turn" } });
     expect(unhandledFsWrites(harness, session.threadId)).toHaveLength(0);
     expect(readFileSync(writePath, "utf8")).toContain("hello-direct");
-    expect(events(harness, session.threadId).some((event) => event.type === "provider.error")).toBe(false);
+    const completions = events(harness, session.threadId).filter((event) => event.type === "turn/completed");
+    expect(completions.at(-1)).toMatchObject({ status: "completed" });
+    expect(events(harness, session.threadId).some((event) => event.type === "provider/error")).toBe(false);
   } finally {
     await stopSession(harness, session);
   }
@@ -326,7 +328,7 @@ itLive("surfaces an autonomous background-Agent write as a native fileChange, no
     for (const change of changes) {
       expect(change).toMatchObject({ scope: { kind: "turn" } });
     }
-    expect(events(harness, session.threadId).some((event) => event.type === "provider.error")).toBe(false);
+    expect(events(harness, session.threadId).some((event) => event.type === "provider/error")).toBe(false);
 
     // Let every opened turn close (the notification turn streams for a while;
     // the shim-opened write turn closes on the SDK quiet window) so the

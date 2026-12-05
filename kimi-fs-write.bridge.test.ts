@@ -263,7 +263,7 @@ it("merges an in-turn fs/write into the native edit tool call without a duplicat
   ).toHaveLength(1);
   expect(changes[0]).toMatchObject({ scope: { kind: "turn" } });
   expect(unhandledFsWrites(session.threadId)).toHaveLength(0);
-  expect(events(session.threadId).some((event) => event.type === "provider.error")).toBe(false);
+  expect(events(session.threadId).some((event) => event.type === "provider/error")).toBe(false);
 
   // The write really happened and the client answered it successfully.
   expect(readFileSync(writePath, "utf8")).toBe(WRITE_CONTENT);
@@ -308,7 +308,7 @@ it("surfaces an autonomous fs/write with no open turn as a native fileChange, no
   expect(turnEvents(session.threadId, "turn/started").length).toBe(
     turnEvents(session.threadId, "turn/completed").length,
   );
-  expect(events(session.threadId).some((event) => event.type === "provider.error")).toBe(false);
+  expect(events(session.threadId).some((event) => event.type === "provider/error")).toBe(false);
 }, 40_000);
 
 it("keeps a failed autonomous write an error with no successful fileChange and no lingering turn", async () => {

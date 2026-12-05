@@ -119,7 +119,9 @@ function startShim(childProgram: string, flags?: string): ShimRun {
   shim.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
   const exit = new Promise<{ code: number | null; signal: string | null }>(
     (resolveExit) => {
-      shim.on("exit", (code, signal) => resolveExit({ code, signal }));
+      // "close" fires after "exit" AND after the stdio streams closed, so
+      // stdout/stderr captured when it resolves is complete under load.
+      shim.on("close", (code, signal) => resolveExit({ code, signal }));
     },
   );
   return {
@@ -166,13 +168,18 @@ async function waitForLines(run: ShimRun, count: number): Promise<string[]> {
 
 // A child that prints each configured stdout chunk verbatim (base64-decoded
 // so byte splits are exact), then waits for stdin to end. Chunks let tests
-// split lines and multibyte characters across writes.
+// split lines and multibyte characters across writes. After the last chunk's
+// write completes the child reports readiness on stderr, so the test ends
+// stdin only once every chunk is provably written — no fixed startup delay.
 function echoChildProgram(chunksBase64: string[]): string {
   return `
 const chunks = ${JSON.stringify(chunksBase64)};
 let index = 0;
 function writeNext() {
-  if (index >= chunks.length) return;
+  if (index >= chunks.length) {
+    process.stderr.write("CHUNKS_WRITTEN\\n");
+    return;
+  }
   process.stdout.write(Buffer.from(chunks[index], "base64"), () => setTimeout(writeNext, 25));
   index += 1;
 }
@@ -184,7 +191,7 @@ process.stdin.on("end", () => process.exit(0));
 
 async function runShimOverChunks(chunks: Buffer[]): Promise<ShimRun> {
   const run = startShim(echoChildProgram(chunks.map((chunk) => chunk.toString("base64"))));
-  await new Promise((resolveWait) => setTimeout(resolveWait, 50 + chunks.length * 60));
+  await waitForStderr(run, (stderr) => stderr.includes("CHUNKS_WRITTEN"), "the chunk readiness marker");
   run.shim.stdin.end();
   await run.exit;
   return run;
@@ -719,7 +726,7 @@ process.stdin.on("end", () => process.exit(0));
     shim.stderr.setEncoding("utf8");
     shim.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
     const exit = await new Promise<{ code: number | null }>((resolveExit) => {
-      shim.on("exit", (code) => resolveExit({ code }));
+      shim.on("close", (code) => resolveExit({ code }));
     });
     expect(exit.code).toBe(2);
     expect(stderrChunks.join("")).toContain("no agent command given");
@@ -735,7 +742,7 @@ process.stdin.on("end", () => process.exit(0));
     shim.stderr.setEncoding("utf8");
     shim.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
     const exit = await new Promise<{ code: number | null }>((resolveExit) => {
-      shim.on("exit", (code) => resolveExit({ code }));
+      shim.on("close", (code) => resolveExit({ code }));
     });
     expect(exit.code).not.toBe(0);
     expect(stderrChunks.join("")).not.toBe("");

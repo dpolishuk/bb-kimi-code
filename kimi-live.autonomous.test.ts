@@ -10,7 +10,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
+import { experimental_assembleCapturedThreadEvents as assembleCapturedThreadEvents, experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { sanitizeKimiConfigToml } from "./fixtures/kimi-config.js";
@@ -52,6 +52,7 @@ afterEach(() => {
 type Bridge = (typeof import("./host.js"))["experimental_providerBridge"];
 type Harness = ReturnType<typeof createBridgeJsonRpcTestHarness>;
 type Delta = Record<string, unknown> & { kind?: string };
+type AssembledEvent = Record<string, unknown> & { type?: string };
 
 interface Session {
   threadId: string;
@@ -142,6 +143,20 @@ function turnBoundaries(harness: Harness, threadId: string): Delta[] {
   return deltas(harness, threadId).filter((delta) => delta.kind === "turn.boundary");
 }
 
+// The assembled native bb events for the thread — the same stream the bb UI
+// renders. Message-level identity (item ids per assistant message) exists
+// only here; the raw bridge deltas key agent text per channel.
+function assembledEvents(harness: Harness, threadId: string): AssembledEvent[] {
+  const messages = harness.messages.filter((message) => {
+    if (message.method !== "thread/delta") {
+      return false;
+    }
+    const params = message.params as { threadId?: string };
+    return params.threadId === threadId;
+  });
+  return assembleCapturedThreadEvents(messages, "kimi-code") as AssembledEvent[];
+}
+
 // Pumps bridge work and auto-answers permission interactions, then evaluates
 // the predicate; loops until the predicate holds or the deadline passes.
 async function pumpOnce(
@@ -226,6 +241,107 @@ async function waitForSettledTurns(
   }
 }
 
+// Contention evidence for the busy-window probes, asserted on the ASSEMBLED
+// thread events (the assembler mints per-message item ids; raw bridge deltas
+// key agent text per channel only, so message identity exists only here).
+// Sound for both bb-turn shapes the SDK produces on 2.9.0 — the retried
+// prompt either opens its own bb turn or folds into the still-open autonomous
+// turn at the quiet window (both are documented bounded-turn behaviors):
+//
+// 1. Busy window: the probe's turn/input/accepted (tracked by its
+//    clientRequestId) lands between the launching turn's completion and the
+//    autonomous turn's completion, so the prompt attempt provably reached the
+//    bridge while the autonomous turn was open (on 2.9.0 that attempt is
+//    rejected turn.agent_busy and retried by the SDK — the deterministic
+//    reject→retry→deliver-once wire accounting is pinned in-process by
+//    kimi-autonomous.bridge.test.ts and kimi-busy.bridge.test.ts). A probe
+//    that misses the window (short/laggy autonomous turn) fails here loudly
+//    instead of passing without exercising the busy path.
+// 2. Answered, no empty success: after the accept, a NEW agentMessage item
+//    starts and streams text, and a completed turn follows it. The autonomous
+//    turn's own reply is an earlier item, so it cannot masquerade as the
+//    answer; the 2.7.3 empty success starts no new item and fails here
+//    (defect evidence).
+function expectBusyProbeAnswered(events: AssembledEvent[], probeRequestId: string): void {
+  const indexOf = (predicate: (event: AssembledEvent) => boolean, from = 0): number =>
+    events.findIndex((event, index) => index >= from && predicate(event));
+  const isTurnStart = (event: AssembledEvent): boolean => event.type === "turn/started";
+  const isTurnEnd = (event: AssembledEvent): boolean => event.type === "turn/completed";
+
+  const launchStart = indexOf(isTurnStart);
+  expect(launchStart, "the launching turn must start").toBeGreaterThanOrEqual(0);
+  const launchEnd = indexOf(isTurnEnd, launchStart);
+  expect(launchEnd, "the launching turn must complete").toBeGreaterThanOrEqual(0);
+  const autonomousStart = indexOf(isTurnStart, launchEnd);
+  expect(
+    autonomousStart,
+    "the autonomous turn must stream as its own bb turn (2.7.3 filters it — defect evidence)",
+  ).toBeGreaterThanOrEqual(0);
+  const autonomousEnd = indexOf(isTurnEnd, autonomousStart);
+  expect(autonomousEnd, "the autonomous turn must complete after the probe landed").toBeGreaterThanOrEqual(0);
+
+  const acceptedIndex = indexOf(
+    (event) => event.type === "turn/input/accepted" && event.clientRequestId === probeRequestId,
+  );
+  expect(acceptedIndex, "the probe's turn/input/accepted must be recorded").toBeGreaterThanOrEqual(0);
+  expect(
+    acceptedIndex > launchEnd && acceptedIndex < autonomousEnd,
+    "the probe must land inside the autonomous turn's busy window " +
+      `(launch completed ${launchEnd} < input accepted ${acceptedIndex} < autonomous completed ${autonomousEnd}); ` +
+      "a miss means the autonomous turn ended before the probe arrived — contention not exercised",
+  ).toBe(true);
+
+  const isAgentMessageStart = (event: AssembledEvent): boolean =>
+    event.type === "item/started" &&
+    typeof event.item === "object" &&
+    event.item !== null &&
+    (event.item as { type?: string }).type === "agentMessage";
+  const continuationItem = indexOf(isAgentMessageStart, autonomousStart);
+  expect(
+    continuationItem,
+    "the autonomous turn must carry its own agent-message reply",
+  ).toBeGreaterThanOrEqual(0);
+  const answerIndex = indexOf(isAgentMessageStart, acceptedIndex + 1);
+  const itemSpans = events
+    .map((event, index) => ({ event, index }))
+    .filter(({ event }) => isAgentMessageStart(event))
+    .map(({ event, index }) => {
+      const id = (event.item as { id?: string }).id;
+      const text = events
+        .filter(
+          (candidate) =>
+            candidate.type === "item/agentMessage/delta" && candidate.itemId === id,
+        )
+        .map((candidate) => String(candidate.delta ?? ""))
+        .join("");
+      return `item@${index}: ${JSON.stringify(text.slice(0, 120))}`;
+    });
+  expect(
+    answerIndex,
+    "no empty successful turn: a new agentMessage item must carry the probe's answer after its " +
+      `input was accepted; agent-message items: ${JSON.stringify(itemSpans)}`,
+  ).toBeGreaterThanOrEqual(0);
+  const answerItemId = (events[answerIndex]!.item as { id?: string }).id;
+  expect(
+    indexOf(
+      (event) =>
+        event.type === "item/agentMessage/delta" &&
+        event.itemId === answerItemId &&
+        String(event.delta ?? "").trim() !== "",
+      answerIndex,
+    ),
+    "the probe's answer item must stream real text",
+  ).toBeGreaterThanOrEqual(0);
+  const completedAfterAnswer = indexOf(
+    (event) => event.type === "turn/completed" && event.status === "completed",
+    answerIndex,
+  );
+  expect(
+    completedAfterAnswer,
+    "the turn carrying the probe's answer must complete",
+  ).toBeGreaterThanOrEqual(0);
+}
+
 const CLIENT_REQUEST_ID_ALPHABET = "23456789abcdefghijkmnpqrstuvwxyz";
 
 function clientRequestId(): string {
@@ -236,16 +352,18 @@ function clientRequestId(): string {
   return `creq_${suffix}`;
 }
 
-async function startTurn(harness: Harness, session: Session, text: string, requestId: number): Promise<void> {
+async function startTurn(harness: Harness, session: Session, text: string, requestId: number): Promise<string> {
+  const request = clientRequestId();
   harness.sendRequest(requestId, "turn/start", {
     threadId: session.threadId,
     providerThreadId: session.providerThreadId,
-    clientRequestId: clientRequestId(),
+    clientRequestId: request,
     input: [{ type: "text", text, mentions: [] }],
     options: session.options,
   });
   const accepted = await harness.waitForResponse(requestId);
   expect(accepted.error).toBeUndefined();
+  return request;
 }
 
 // --- kimi session journal (timing oracle only, never asserted on) ---
@@ -296,13 +414,14 @@ async function waitForJournalOrigin(
   providerThreadId: string,
   originKind: string,
   timeoutMs: number,
+  pollMs = 500,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (journalHasTurnOrigin(kimiHome, providerThreadId, originKind)) {
       return;
     }
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   throw new Error(
     `timed out waiting for a ${originKind} turn in the kimi journal (engine never started it)`,
@@ -464,30 +583,24 @@ itLive("never queues a prompt behind an empty successful turn during the notific
 
     // Timing oracle: the engine journals the notification turn's start even
     // when 2.7.3 does not stream it, so the probe prompt lands inside the
-    // engine-side busy window on both versions.
-    await waitForJournalOrigin(realKimiHome(), session.providerThreadId, "task", 180_000);
-    await startTurn(harness, session, "What did the background task compute? Reply with just the number.", 4);
+    // engine-side busy window on both versions. The tight poll submits as
+    // early as possible — waiting for streamed deltas would risk the window
+    // closing first on short turns.
+    await waitForJournalOrigin(realKimiHome(), session.providerThreadId, "task", 180_000, 100);
+    const probeRequestId = await startTurn(harness, session, "What did the background task compute? Reply with just the number.", 4);
 
     // The submitted prompt must get its own real answer: on 2.9.0 the engine
     // rejects it with turn.agent_busy, the plugin's shim normalizes the error
     // and the SDK retries until the notification turn ends. On 2.7.3 the
     // prompt is silently queued and the turn ends as an empty success — the
-    // assertions below fail there, which is the defect evidence.
+    // assertions below fail there, which is the defect evidence. The busy
+    // window itself is asserted from native deltas: the probe's input.accepted
+    // must precede the autonomous turn's boundary, and the probe's own turn
+    // (not just the last turn) must carry the answer.
     await waitForSettledTurns(bridge, harness, answered, session.threadId, 2, 240_000);
 
     const all = deltas(harness, session.threadId);
-    const opens = all
-      .map((delta, index) => ({ delta, index }))
-      .filter(({ delta }) => delta.kind === "turn.open");
-    const probeTurnDeltas = all.slice(opens.at(-1)!.index);
-    expect(
-      probeTurnDeltas.some((delta) => delta.kind === "turn.boundary" && delta.status === "completed"),
-      "the submitted prompt's turn must complete",
-    ).toBe(true);
-    expect(
-      probeTurnDeltas.some((delta) => delta.kind === "item.textDelta"),
-      `no empty successful turn: the submitted prompt's turn must carry a real answer, got ${JSON.stringify(probeTurnDeltas.map((delta) => delta.kind))}`,
-    ).toBe(true);
+    expectBusyProbeAnswered(assembledEvents(harness, session.threadId), probeRequestId);
     expect(all.filter((delta) => delta.kind === "input.accepted").length).toBeGreaterThanOrEqual(2);
     expect(all.some((delta) => delta.kind === "provider.error")).toBe(false);
   } finally {
@@ -567,24 +680,13 @@ itLive("never queues a prompt behind an empty successful turn during the Stop-ho
       "the first turn to complete",
     );
 
-    await waitForJournalOrigin(home, session.providerThreadId, "system_trigger", 120_000);
-    await startTurn(harness, session, "Reply with exactly: again", 4);
+    await waitForJournalOrigin(home, session.providerThreadId, "system_trigger", 120_000, 100);
+    const probeRequestId = await startTurn(harness, session, "Reply with exactly: again", 4);
 
     await waitForSettledTurns(bridge, harness, answered, session.threadId, 2, 240_000);
 
     const all = deltas(harness, session.threadId);
-    const opens = all
-      .map((delta, index) => ({ delta, index }))
-      .filter(({ delta }) => delta.kind === "turn.open");
-    const probeTurnDeltas = all.slice(opens.at(-1)!.index);
-    expect(
-      probeTurnDeltas.some((delta) => delta.kind === "turn.boundary" && delta.status === "completed"),
-      "the submitted prompt's turn must complete",
-    ).toBe(true);
-    expect(
-      probeTurnDeltas.some((delta) => delta.kind === "item.textDelta"),
-      `no empty successful turn: the submitted prompt's turn must carry a real answer, got ${JSON.stringify(probeTurnDeltas.map((delta) => delta.kind))}`,
-    ).toBe(true);
+    expectBusyProbeAnswered(assembledEvents(harness, session.threadId), probeRequestId);
     expect(all.some((delta) => delta.kind === "provider.error")).toBe(false);
   } finally {
     await stopSession(harness, session);

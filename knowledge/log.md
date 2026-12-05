@@ -2,6 +2,34 @@
 
 ## 2026-12-05
 
+* **Remediation (br-xi4.9, коррекция свидетельств релиза)**: перечитка
+  персистентных событий `thr_h4pa94xrv5` (`bb thread log --json --all`, 1534
+  события) **опровергла** нарратив «cron-turn удерживает steer молча 12+
+  минут»: оба steer'а отклонены `-32600 turn.agent_busy`, транслированы шимом
+  (`reason: session_busy` в detail `provider/error`) и видимо завершились
+  `turn/completed failed` за 8.4 с (steer 1: requested +157.0 с → failed
+  +165.4 с) и 10.3 с (steer 2: +910.4 с → +920.7 с); cron-turn стримил
+  item-дельты ПОСЛЕ steer'а; движковый wire.jsonl не содержит probe
+  `turn.prompt` — ожидаемо для rejected, не queued. `br-nut` закрыт как
+  недействительный; нарратив исправлен в rollout/busy инцидентах (старые
+  формулировки сохранены с пометками), SKILL.md и теле PR #17. Живой
+  conformance-прогон на том же SDK 0.6.138 подтвердил **17/17** канонических
+  правил — записанное «16/16» было ошибкой подсчёта; исправлено в README
+  badge, banner, решении acp-over-custom-bridge и rollout-инциденте.
+  Review-находки PR #17: `provider.error` → `provider/error` в ассертах
+  собранных событий (4 места, ранее вакуумные) + статус turn'а в direct-write
+  live-тесте; wire-shim тесты — `close` вместо `exit` и readiness-handshake
+  чанков вместо фиксированной задержки; contention-тесты autonomous теперь
+  требуют доказательства busy-окна из собранных нативных bb-событий
+  (turn/input/accepted probe'а между завершением launch-turn'а и завершением
+  автономного turn'а — промах окна падает громко, а не проходит вакуумно) и
+  ответа probe'а отдельным agentMessage-item'ом (ассемблер минтит item id на
+  сообщение; у сырых дельт ключ per-channel, идентичность сообщений есть
+  только в собранных событиях);
+  runbook пинит 2.7.3 бинарь (`/root/.kimi-code/bin/kimi-2.7.3.backup`) для
+  сравнения; списки покрытия `BB_KIMI_COMMAND` дополнены fs-write/progress.
+  package-lock синхронизирован с 0.2.21.
+
 * **Remediation (br-xi4.8, bounded discovery + герметичные тесты)**:
   `readKimiProviderList` больше не висит на процессе, игнорирующем SIGTERM, —
   promise отклоняется ровно в дедлайн (5 s), SIGKILL через 250 ms grace
@@ -62,9 +90,12 @@
   agent: …"` не матчился dialect-паттерном → background delegation теряла
   флаг; regression через настоящий ассемблер + real-bb `background: true` на
   thread scope. Live на установленном 2.9.0 (source и dist): conformance
-  16/16, delegation, fs-write, progress, autonomous 5/5, busy. Ограничение:
-  промпт во время cron-turn'а удерживается движком без отказа (upstream,
-  `br-nut`) — не пустой успех, recovery через stop/delete cron. Обновлены
+  16/16 *(пересчитано в br-xi4.9: фактически 17/17 на том же SDK)*,
+  delegation, fs-write, progress, autonomous 5/5, busy. Ограничение:
+  ~~промпт во время cron-turn'а удерживается движком без отказа (upstream,
+  `br-nut`)~~ **опровергнуто в br-xi4.9**: steer отклоняется
+  `-32600 turn.agent_busy` и видимо падает failed за секунды — см. запись
+  br-xi4.9 выше; `br-nut` закрыт. Обновлены
   README (Compatibility matrix), SKILL.md (background/busy/cron-limit),
   инциденты (background + busy аддендумы, новый rollout-инцидент).
   Подробности — в

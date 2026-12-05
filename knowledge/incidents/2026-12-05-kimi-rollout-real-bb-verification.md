@@ -6,7 +6,7 @@ status: verified
 created: 2026-12-05
 verified:
   by: kimi-code
-  at: "2026-12-05T22:30:00Z"
+  at: "2026-12-05T23:19:00Z"
 stale_after: "2027-03-05"
 sources:
   - id: plugin-install
@@ -18,12 +18,15 @@ sources:
   - id: real-bb-threads
     resource: bb thread log thr_9qubc5i8kr / thr_ybdvxtfcyn / thr_bnxacif7gy / thr_vb2s9rqdtg / thr_fvgw9i7dqe / thr_88e28dvbs3 / thr_h4pa94xrv5
     title: Персистентные нативные bb-события сценариев rollout'а
+  - id: cron-reread
+    resource: bb thread log thr_h4pa94xrv5 --json --all (1534 события, перечитка br-xi4.9)
+    title: Cron-steer'ы — reject -32600 через шим, видимый failed за 8.4/10.3 с; «12+ мин удержания» опровергнуто
   - id: engine-wire
     resource: /root/.kimi-code/sessions/*/agents/main/wire.jsonl
     title: Движковый журнал (origin turns, runInBackground, cron) — только как свидетельство, не для ассертов bb
   - id: live-suites
     resource: kimi-live.* на установленном /usr/local/bin/kimi 2.9.0, source и dist/host.js
-    title: conformance/delegation/fs-write/progress/autonomous/busy на развёрнутом бинаре
+    title: conformance 17/17 (перепроверено br-xi4.9)/delegation/fs-write/progress/autonomous/busy на развёрнутом бинаре
   - id: dialect-fix
     resource: src/dialect.ts, dialect.test.ts (commit e511b92)
     title: Fix launch-title паттерна для background Agent + regression через настоящий ассемблер
@@ -88,7 +91,10 @@ mycaller.xyz, permission full, bounded prompts; ассерты по `bb thread l
    дельт, затем typed `provider/error` с причиной Kimi
    (`provider.api_error`), `turn/completed failed`, статус треда error; без
    фабрикованного ответа и пустого успеха.
-6. **Busy** (`thr_h4pa94xrv5`): см. ограничение ниже — для cron-turn'ов.
+6. **Busy** (`thr_h4pa94xrv5`): steer'ы во время cron-turn'ов отклонены
+   `-32600 turn.agent_busy`, транслированы шимом и видимо завершились failed
+   за секунды — см. раздел про cron-turn'ы ниже (первичная трактовка
+   «удержания» была опровергнута перечиткой событий в br-xi4.9).
 
 ## Найден и исправлен дефект: background launch title
 
@@ -104,20 +110,30 @@ open/launch/close + thread-scope `item/delegation/completed` через наст
 thread scope, подписи Launching/Launched subagent. Подробности — в
 [аддендуме background-инцидента](2026-12-05-kimi-background-agent-status.md).
 
-## Ограничение: промпт во время cron-turn'а (upstream)
+## Промпт во время cron-turn'а: reject + видимый failed (исправлено в br-xi4.9)
 
-`bb tell --mode steer` во время cron-turn'а (`thr_h4pa94xrv5`): ACP-сервер
-Kimi НЕ отклоняет промпт (`-32600` нет — busy-shim не срабатывает), а ставит
-в очередь и удерживает ответ без дальнейших `session/update`. При recurring
-cron промпт голодает (12+ минут; engine turns 3–7 прошли, probe не стал
-`turn.prompt`); bb-turn открыт без ошибки и обновлений. В бинаре 2.9.0:
-`if (rejectIfBusy && wouldQueue) throw TURN_AGENT_BUSY` и
-`if (wouldQueue) return void 0` — на этом пути промпт queued, не rejected.
-Отлично от reject-контракта #5447 для user/notification turn'ов (там shim
-доставляет промпт ровно раз — проверено task 3). Recovery: остановить тред
-или удалить cron. Follow-up `br-nut`; аддендум в
-[busy-инциденте](2026-12-05-kimi-busy-turn-agent-busy.md). Не является
-пустым успехом и не регрессией плагина (engine hold вне его границы).
+> **Исправление (br-xi4.9, 2026-12-05):** первичная редакция этого раздела
+> утверждала, что steer во время cron-turn'а НЕ отклоняется, а удерживается
+> движком молча 12+ минут (без `-32600`, без ответа, без `session/update`),
+> и ссылалась на follow-up `br-nut`. Перечитка персистентных событий
+> `thr_h4pa94xrv5` (`bb thread log --json --all`) это опровергла; `br-nut`
+> закрыт как недействительный. Ниже — подтверждённое поведение; опровергнутая
+> формулировка сохранена в
+> [busy-инциденте](2026-12-05-kimi-busy-turn-agent-busy.md) с пометкой.
+
+`bb tell --mode steer` во время cron-turn'а (`thr_h4pa94xrv5`, kimi 2.9.0):
+движок отклоняет промпт по тому же контракту #5447 — `-32600`
+`turn.agent_busy`; wire-шим транслирует в `session_busy`, bounded retry SDK
+(3 ретрая с quiet-ожиданием 2 с) при recurring `* * * * *` не находит тихого
+окна, и bb-turn завершается **видимым** `provider/error` с реальной причиной
+Kimi и статусом failed. Персистентные события: steer 1 — requested +157.0 с →
+accepted +157.4 с → `provider/error` + `turn/completed failed` +165.4 с
+(8.4 с; cron-turn при этом продолжал стримить после steer'а); steer 2 —
+requested +910.4 с → failed +920.7 с (10.3 с). Молчаливого открытого turn'а
+нет; «застрявший» промпт не существует — steer просто не доставлен, повторите
+между cron-turn'ами. Единственный нюанс: failed-статус получает открытый
+bb-turn, в который свёрнут steer. Это не пустой успех и не регрессия плагина —
+честный видимый отказ по upstream-контракту.
 
 ## Наблюдение: сироты shim-процессов (не воспроизведено)
 
@@ -141,12 +157,17 @@ SIGKILL в idle и mid-conversation — shim выходит); у сирот stdi
 - `npm test`: 174 passed, 0 failed (после merge PR #15); `tsc --noEmit`
   чист; `bb plugin build` чист.
 - Live на установленном 2.9.0 (`/usr/local/bin/kimi`), source И
-  `dist/host.js`: conformance 16/16, delegation, fs-write (in-turn и
+  `dist/host.js`: conformance, delegation, fs-write (in-turn и
   autonomous background write), progress (retry/failure/live-output) — все
   зелёные на обоих входах. Autonomous 5/5 (background completion,
   notification/Stop-hook/cron turns как одиночные нативные bb-turn'ы, без
   пустых успехов) и busy 2/2 (reject-контракт + shim-трансляция) на
-  установленном бинаре.
+  установленном бинаре. Канонический conformance-набор — **17/17**
+  (перепроверено прогоном в br-xi4.9 на том же SDK 0.6.138 и той же
+  декларации: rpc×4, handshake, skills, commands, session
+  start/resume/fork identity, turn lifecycle, events schema, item ordering,
+  stop/release; записанное ранее «16/16» было ошибкой подсчёта строк
+  отчёта, а не другим набором правил).
 - Record/replay: `fixtures.test.ts`, `fixtures-fs-write.test.ts`,
   `fixtures-progress.test.ts` — зелёные в `npm test`.
 - Реальный bb: сценарии 1–5 выше на установленном артефакте.
@@ -159,6 +180,7 @@ SIGKILL в idle и mid-conversation — shim выходит); у сирот stdi
   потребуется тот же pinned upgrade.
 - Установка отслеживает git-ветку до merge + tag v0.2.21; затем — обратно на
   semver-канал маркетплейса.
-- Cron-steer ограничение — upstream (`br-nut`); quiet-window может делить
-  один длинный engine-turn на несколько bounded bb-turn'ов (без дубликатов
-  контента).
+- Cron-steer: промпт во время cron-turn'а отклоняется и видимо падает после
+  bounded retry (см. раздел выше) — steer'ить лучше между cron-turn'ами;
+  quiet-window может делить один длинный engine-turn на несколько bounded
+  bb-turn'ов (без дубликатов контента).

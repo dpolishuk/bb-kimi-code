@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue.svg"/></a>
   <img alt="bb plugin" src="https://img.shields.io/badge/bb-plugin-7cc7ff"/>
   <img alt="provider bridge: ACP" src="https://img.shields.io/badge/provider%20bridge-ACP-b79cff"/>
-  <img alt="conformance: 16/16" src="https://img.shields.io/badge/bridge%20conformance-16%2F16-brightgreen"/>
+  <img alt="conformance: 17/17" src="https://img.shields.io/badge/bridge%20conformance-17%2F17-brightgreen"/>
 </p>
 
 ---

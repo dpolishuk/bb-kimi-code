@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 // Shared live-test harness support. BB_KIMI_COMMAND selects the kimi binary
 // under test so the same focused suite can run against the installed CLI and
 // an isolated newer build (for example /tmp/kimi-290/kimi) without editing
-// test files; unset keeps the historical `kimi` from PATH. br-76r.1 owns the
-// full rollout across every live file; this helper is the reusable piece the
-// autonomous/busy/conformance/delegation suites share.
+// test files; unset keeps the historical `kimi` from PATH. The helper is the
+// reusable piece the autonomous, busy, conformance, delegation, fs-write and
+// progress live suites share.
 
 export function kimiCommand(): string {
   return process.env.BB_KIMI_COMMAND ?? "kimi";

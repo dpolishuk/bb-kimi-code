@@ -6,7 +6,7 @@ status: verified
 created: 2026-12-05
 verified:
   by: kimi-code
-  at: "2026-12-05T19:51:05Z"
+  at: "2026-12-05T23:19:00Z"
 stale_after: "2027-03-05"
 sources:
   - id: sdk-busy-check
@@ -16,11 +16,14 @@ sources:
     resource: kimi-live.busy.test.ts (BB_KIMI_LIVE=1, kimi 2.7.3)
     title: Живой пробник — конкурентный prompt отклонён -32600 + data.code="turn.agent_busy" за миллисекунды
   - id: implementation
-    resource: src/busy-shim.ts, host.ts, busy-shim.test.ts, kimi-busy.bridge.test.ts, fixtures/fake-kimi-acp.mjs
+    resource: src/wire-shim.ts, host.ts, wire-shim.test.ts, kimi-busy.bridge.test.ts, fixtures/fake-kimi-acp.mjs
     title: Wire-нормализатор на границе launch spec и regression-покрытие через настоящий SDK bridge
   - id: upstream-contract
     resource: https://github.com/MoonshotAI/kimi-code/pull/5447
     title: Kimi PR #5447 сохраняет контракт busy-отказа -32600/data.code
+  - id: cron-reread
+    resource: bb thread log thr_h4pa94xrv5 --json --all (1534 события) + engine wire.jsonl session_6e05de03
+    title: Персистентные bb-события cron-steer'ов — reject + видимый failed за 8.4/10.3 с (br-xi4.9)
 ---
 
 # Kimi busy-отказ (-32600 turn.agent_busy) убивал turn в bb мгновенно
@@ -145,6 +148,12 @@ kimi-диалекте. После публикации SDK шим можно с�
 
 ## Аддендум 2026-12-05 (br-xi4.6 rollout): cron-turn — другой путь
 
+> **ОПРОВЕРГНУТО (br-xi4.9, 2026-12-05):** перечитанные персистентные события
+> `thr_h4pa94xrv5` показывают обратное — оба steer'а были отклонены
+> `-32600 turn.agent_busy`, транслированы шимом и видимо завершились failed за
+> секунды; 12-минутного молчаливого удержания не было. См. опровергающий
+> аддендум ниже; текст этого аддендума сохранён как история расследования.
+
 Real-bb проверка (thread `thr_h4pa94xrv5`, kimi 2.9.0) показала, что промпт,
 отправленный во время **cron-turn'а** (bb `tell --mode steer`), НЕ получает
 `-32600`-отказ: ACP-сервер Kimi ставит его в очередь (`wouldQueue` → hold) и
@@ -157,3 +166,42 @@ reject-контракта #5447 для user/notification turn'ов); recovery �
 тред или удалить cron-задачу. Зафиксировано как ограничение в
 [rollout-инциденте](2026-12-05-kimi-rollout-real-bb-verification.md) и в
 follow-up `br-nut`.
+
+## Аддендум 2026-12-05 (br-xi4.9): cron-turn — тот же reject-контракт, видимый failed за секунды
+
+Перечитка персистентных событий `thr_h4pa94xrv5` (`bb thread log --json
+--all`, 1534 события) опровергает аддендум br-xi4.6 выше и закрывает `br-nut`
+как недействительный:
+
+- **Steer 1** (`creq_jb2xurmehx`, «BUSY-PROBE-OK»): `client/turn/requested`
+  seq 206 (+157.0 с), `turn/input/accepted` seq 207 (+157.4 с) — cron-turn
+  (открыт seq 202, +155.3 с) в этот момент ещё стримил (item-дельты seq
+  208–211 идут ПОСЛЕ steer'а — «нет session/update трафика» неверно).
+  Затем `provider/error` seq 212 (+165.4 с) с detail
+  `Invalid request: another turn is already in progress:
+  {"code":"turn.agent_busy","reason":"session_busy"}` — исходный
+  `-32600`/`turn.agent_busy`, транслированный шимом (`reason:
+  session_busy`), — и `turn/completed failed` seq 213 (+165.4 с). Видимый
+  отказ через 8.4 с после запроса (10.1 с после открытия cron-turn'а).
+- **Steer 2** (`creq_rgunsgpri8`, «Cancel probe»): requested seq 1009
+  (+910.4 с), accepted seq 1021 (+910.9 с), `provider/error` seq 1031
+  (+920.7 с), `turn/completed failed` seq 1032 (+920.7 с) — 10.3 с после
+  запроса (19.6 с после открытия cron-turn'а, +901.1 с).
+- **Никакого молчаливого открытого turn'а нет**: оба steer'а достигли
+  терминального failed за секунды; cron-turn'ы продолжались (182 turn'а за
+  74 минуты треда).
+- Движковый wire.jsonl: ни один probe не стал `turn.prompt` — ожидаемо для
+  ОТКЛОНЁННОГО промпта (rejected ≠ queued); 150 `cron_job` + 2 `user`
+  origin-записи. Строки бинаря `throw TURN_AGENT_BUSY` / `return void 0`,
+  процитированные в br-nut, соответствуют первой ветке (reject) — именно она
+  и наблюдается.
+
+Итог: на 2.9.0 промпт во время cron-turn'а отклоняется по тому же контракту
+#5447, шим транслирует, bounded retry SDK (3 ретрая с quiet-ожиданием) при
+recurring `* * * * *` не находит тихого окна, и turn завершается **видимым**
+failed с реальной причиной Kimi. Практический совет сохраняется в исправленной
+форме: не steer'ить в тред с частым cron — steer видимо упадёт (повторите
+между cron-turn'ами); «застрявшего» промпта не существует, recovery через
+stop/delete cron не требуется. Единственный нюанс: failed-статус получает
+bb-turn, в который был свёрнут steer (открытый cron-turn), — честный сигнал,
+что steer не доставлен.

@@ -102,14 +102,14 @@ not lost and not answered with an empty success:
   prompt is delivered once the running turn finishes — answered exactly once,
   in the same bb turn. A persistent busy ends as a visible provider error
   with Kimi's real reason. `BB_KIMI_BUSY_SHIM=0` turns the busy transform off.
-- **Limitation (cron turns):** a prompt sent *during a scheduled cron turn*
-  is held by Kimi's ACP server without a rejection and without a response
-  while recurring cron fires keep the session busy — the bb turn stays open
-  with no error and no further updates until the cron activity stops (stop
-  the thread or delete the cron job to recover). This is upstream engine
-  behavior (the prompt is queued, not rejected, so the busy transform does
-  not apply); avoid steering into a thread while a frequent cron job is
-  active.
+- **Cron turns follow the same contract.** A prompt sent *during a scheduled
+  cron turn* is rejected `-32600` / `turn.agent_busy` exactly like any other
+  busy prompt (verified on persisted bb events of `thr_h4pa94xrv5`, Kimi
+  2.9.0). Under a frequent recurring cron (`* * * * *`) the bounded retry
+  finds no quiet window, so the turn ends as a visible provider error with
+  Kimi's real reason within seconds — never a silent hang, never an empty
+  success. The failed status lands on the open bb turn the steer folded into;
+  steer between cron turns and resend if a steer lands inside one.
 
 ## Turn progress and failures (Kimi 2.9.0)
 
