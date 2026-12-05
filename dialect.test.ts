@@ -413,6 +413,89 @@ describe("the kimi ACP dialect subagent classification", () => {
     })?.item).toMatchObject({ background: false });
   });
 
+  it("keeps real background Agent launches background through the real delta assembler", () => {
+    // Live wire shape captured 2026-12-05 on kimi 2.9.0 (identical prefix
+    // logic in the 2.7.3 binary): the Agent call opens with title "Agent" and
+    // no input, then the in_progress update carries title "Launching
+    // background <type> agent: <description>" and rawInput with
+    // run_in_background: true. The "background" infix in the launch title is
+    // what the earlier fix missed: real background launches never matched the
+    // foreground-only launch-title pattern.
+    const opened = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call",
+      toolCallId: "0:tool_background_wire",
+      title: "Agent",
+      kind: "other",
+      status: "pending",
+    });
+    const launched = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:tool_background_wire",
+      title: "Launching background coder agent: Compute 2+2",
+      kind: "other",
+      status: "in_progress",
+      rawInput: {
+        prompt: "Compute 2+2 and reply with just the number",
+        description: "Compute 2+2",
+        run_in_background: true,
+      },
+    });
+    const closed = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:tool_background_wire",
+      title: "Launching background coder agent: Compute 2+2",
+      kind: "other",
+      status: "completed",
+      rawInput: {
+        prompt: "Compute 2+2 and reply with just the number",
+        description: "Compute 2+2",
+        run_in_background: true,
+      },
+    });
+    if (!opened || !launched || !closed) {
+      throw new Error("Expected Agent classifications");
+    }
+    expect(opened.item).toMatchObject({ type: "delegation", background: false });
+    expect(launched.item).toEqual({
+      type: "delegation",
+      childRef: "0:tool_background_wire",
+      label: "Compute 2+2",
+      background: true,
+    });
+    expect(launched.presentation).toMatchObject({
+      label: { pending: "Launching subagent", completed: "Launched subagent" },
+      detail: "coder",
+    });
+
+    const threadId = "thr_background_wire";
+    const assembler = createDeltaAssembler({ providerId: "kimi-code" });
+    assembler.assemble({ threadId, deltas: [{ kind: "turn.open" }] });
+    assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.open",
+        key: { providerItemId: "0:tool_background_wire" },
+        item: opened.item,
+        presentation: opened.presentation,
+      }],
+    });
+    const completed = assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.close",
+        key: { providerItemId: "0:tool_background_wire" },
+        status: "completed",
+        item: closed.item,
+        presentation: closed.presentation,
+      }],
+    });
+    expect(completed).toContainEqual(expect.objectContaining({
+      type: "item/delegation/completed",
+      scope: { kind: "thread" },
+      item: expect.objectContaining({ background: true, status: "completed" }),
+    }));
+  });
+
   it("leaves non-Agent tools to the generic classifier", () => {
     expect(
       kimiAcpDialect.classifyToolCall?.({
