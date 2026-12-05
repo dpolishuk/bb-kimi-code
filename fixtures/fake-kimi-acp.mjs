@@ -1,0 +1,133 @@
+// Minimal ACP agent double for busy-response regression tests. It speaks just
+// enough of the agent side of ACP (initialize, session/new, session/prompt,
+// session/cancel) to drive the real SDK bridge in-process, and reproduces the
+// exact Kimi 2.7.3 busy rejection probed on the live wire:
+//   { code: -32600, message: "Invalid request: another turn is already in
+//     progress", data: { code: "turn.agent_busy" } }
+//
+// Modes (FAKE_KIMI_MODE):
+//   busy-then-ok   first FAKE_KIMI_BUSY_COUNT prompts are rejected busy, then
+//                  prompts answer with one agent_message_chunk + end_turn
+//   always-busy    every prompt is rejected busy
+//   end-turn-empty every prompt answers a bare end_turn with zero updates
+//
+// Every session/prompt appends one line to FAKE_KIMI_PROMPT_LOG (when set) so
+// tests can count how many prompts actually reached the agent.
+import { appendFileSync } from "node:fs";
+
+const BUSY_ERROR = {
+  code: -32600,
+  message: "Invalid request: another turn is already in progress",
+  data: { code: "turn.agent_busy" },
+};
+
+const mode = process.env.FAKE_KIMI_MODE ?? "busy-then-ok";
+const busyCount = Number.parseInt(process.env.FAKE_KIMI_BUSY_COUNT ?? "0", 10);
+const promptLog = process.env.FAKE_KIMI_PROMPT_LOG;
+const sessionId = "fake-kimi-session-1";
+
+let promptCount = 0;
+let buffer = "";
+
+function send(message) {
+  process.stdout.write(`${JSON.stringify(message)}\n`);
+}
+
+function recordPrompt() {
+  promptCount += 1;
+  if (promptLog) {
+    appendFileSync(promptLog, `prompt ${promptCount}\n`);
+  }
+}
+
+function handlePrompt(request) {
+  recordPrompt();
+  if (mode === "always-busy" || (mode === "busy-then-ok" && promptCount <= busyCount)) {
+    send({ jsonrpc: "2.0", id: request.id, error: BUSY_ERROR });
+    return;
+  }
+  if (mode === "end-turn-empty") {
+    send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
+    return;
+  }
+  send({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "ok from fake kimi" },
+      },
+    },
+  });
+  send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
+}
+
+function handleRequest(request) {
+  switch (request.method) {
+    case "initialize":
+      send({
+        jsonrpc: "2.0",
+        id: request.id,
+        result: {
+          protocolVersion: 1,
+          agentCapabilities: {
+            promptCapabilities: {},
+            mcpCapabilities: {},
+            sessionCapabilities: {},
+          },
+          agentInfo: { name: "fake-kimi", title: "Fake Kimi", version: "0.0.0" },
+          authMethods: [],
+        },
+      });
+      return;
+    case "session/new":
+      send({ jsonrpc: "2.0", id: request.id, result: { sessionId } });
+      return;
+    case "session/prompt":
+      handlePrompt(request);
+      return;
+    default:
+      send({
+        jsonrpc: "2.0",
+        id: request.id,
+        error: { code: -32601, message: `fake kimi does not implement ${request.method}` },
+      });
+  }
+}
+
+function handleLine(line) {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (typeof message !== "object" || message === null) {
+    return;
+  }
+  if (typeof message.method === "string" && message.id !== undefined && message.id !== null) {
+    handleRequest(message);
+  }
+  // Notifications (session/cancel, initialized, ...) need no reply: prompts in
+  // every mode settle synchronously, so there is never an in-flight prompt to
+  // cancel.
+}
+
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  buffer += chunk;
+  let newline = buffer.indexOf("\n");
+  while (newline !== -1) {
+    const line = buffer.slice(0, newline).trim();
+    buffer = buffer.slice(newline + 1);
+    if (line !== "") {
+      handleLine(line);
+    }
+    newline = buffer.indexOf("\n");
+  }
+});
+process.stdin.on("end", () => {
+  process.exit(0);
+});

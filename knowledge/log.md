@@ -2,6 +2,22 @@
 
 ## 2026-12-05
 
+* **Fix (busy turns)**: Kimi busy-отказ `-32600` + `data.code="turn.agent_busy"`
+  больше не убивает turn мгновенно. Новый `src/busy-shim.ts` — wire-нормализатор
+  на границе launch spec (`node -e` шим, self-contained для enrolled hosts):
+  переводит точную форму отказа в `-32003 session_busy`, которую запиненный SDK
+  0.6.138 умеет ждать и ретраить (bounded, input принимается один раз,
+  stop/cancel в цикле). Ambiguous голый `end_turn` не переотправляется никогда;
+  персистентный busy после 3 ретраев — видимый `provider.error` с причиной Kimi.
+  Maintenance-запросы сознательно не переписываются (health/version пробуют
+  настоящий бинарь). RED через реальный SDK bridge + фейковый ACP-агент с
+  точной формой ошибки; GREEN: 22 unit шима, 4 bridge-теста на source и
+  `dist/host.js`, живой kimi 2.7.3 (контракт-гард + трансляция через шим),
+  conformance 16/16 на dist через шим. Baseline: два scoped-OAuth падения
+  PR #15 не затронуты. Подробности — в
+  [инциденте](incidents/2026-12-05-kimi-busy-turn-agent-busy.md); upstream-кандидат
+  (dialect hook в SDK) записан там же.
+
 * **Fix (background status)**: `Agent.rawInput.run_in_background` больше не
   теряется при ACP classification. Background delegation получает корректные
   launch/launched labels и завершается на thread scope; omitted/false сохраняет

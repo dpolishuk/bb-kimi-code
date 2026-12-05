@@ -71,6 +71,7 @@ scope.
 Этот fix не меняет уже сохранённые bb-события и не решает отдельные дефекты
 Kimi 2.7.3: скрытые background/autonomous turns, преждевременный `end_turn` с
 внутренней очередью prompt, busy-error mismatch и `acp/fs/write` без открытого
-turn. Они tracked в epic `br-xi4`, tasks 2–5. Kimi #5447 содержит upstream fix
-для background-notification turns, но совместимость с bb должна проверяться
+turn. Они tracked в epic `br-xi4`, tasks 2–5; busy-error mismatch закрыт в
+[task 2](2026-12-05-kimi-busy-turn-agent-busy.md). Kimi #5447 содержит upstream
+fix для background-notification turns, но совместимость с bb должна проверяться
 отдельным live-сценарием до rollout.

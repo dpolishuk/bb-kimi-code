@@ -31,6 +31,8 @@ okf_version: "0.2"
 
 # Инциденты
 
+* [Kimi busy-отказ (-32600 turn.agent_busy) убивал turn в bb мгновенно](incidents/2026-12-05-kimi-busy-turn-agent-busy.md) — SDK ретраит только `-32003 session_busy`; fix v0.2.21: wire-шим на launch spec переводит точную форму Kimi в session_busy, bounded wait/retry SDK сохраняет turn живым, ambiguous end_turn не переотправляется.
+
 * [Kimi background Agent запуски теряют background-семантику](incidents/2026-12-05-kimi-background-agent-status.md) — dialect игнорировал `run_in_background`; fix сохраняет флаг и thread-scoped delegation completion, не смешивая его с отдельным Kimi autonomous-turn дефектом.
 
 * [Kimi ACP fallback-тайтлы подхватывают system instructions bb](incidents/2026-11-24-kimi-acp-harness-titles.md) — Kimi режет prefix объединённого ACP prompt в replaceable title; outermost bridge-фильтр подавляет только harness-derived agent titles, оставляя bb title/fallback и genuine Kimi titles.

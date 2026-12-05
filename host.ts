@@ -1,6 +1,7 @@
 import { experimental_acpProviderBridge as acpProviderBridge, experimental_registerAcpDialect as registerAcpDialect } from "@get-bb/plugin-sdk/provider-bridge/acp-next";
 
 import { suppressHarnessAgentTitlesOnBridge } from "./src/agent-title-filter.js";
+import { routeKimiLaunchesThroughBusyShim } from "./src/busy-shim.js";
 import { kimiAcpDialect } from "./src/dialect.js";
 import { mapPlanPromptMode } from "./src/prompt-mode.js";
 import { gateQuotaExhaustedTurns } from "./src/quota-gate.js";
@@ -13,6 +14,14 @@ registerAcpDialect(kimiAcpDialect);
 // `/acp` in newer bb docs; if a future SDK merges the entrypoints, switch the
 // import back to `/acp` and re-run the live tests.
 //
+// The busy shim (innermost) routes the agent launch through a `node -e` wire
+// normalizer: kimi rejects a prompt on a busy session with -32600 +
+// data.code "turn.agent_busy", which the pinned SDK does not retry (it only
+// retries -32003 session_busy). The shim rewrites exactly that shape so the
+// SDK's bounded busy wait/retry keeps the turn open while autonomous or
+// background work finishes; ambiguous bare end_turn replies are never
+// resent. BB_KIMI_BUSY_SHIM=0 disables it (tests, recordings).
+//
 // The quota gate checks turn/start against Kimi's usage windows: kimi's
 // acp-server answers a quota-exhausted (429) prompt with a bare end_turn and
 // no updates, which bb renders as an inexplicable empty turn. While a window
@@ -24,7 +33,11 @@ registerAcpDialect(kimiAcpDialect);
 // user-prompt fallback; genuine Kimi-generated titles pass through unchanged.
 export const experimental_providerBridge = suppressHarnessAgentTitlesOnBridge(
   gateQuotaExhaustedTurns(
-    mapPlanPromptMode(acpProviderBridge),
+    mapPlanPromptMode(
+      routeKimiLaunchesThroughBusyShim(acpProviderBridge, {
+        enabled: process.env.BB_KIMI_BUSY_SHIM !== "0",
+      }),
+    ),
     { enabled: process.env.BB_KIMI_QUOTA_GATE !== "0" },
   ),
 );
