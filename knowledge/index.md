@@ -31,6 +31,8 @@ okf_version: "0.2"
 
 # Инциденты
 
+* [Kimi 2.9.0 стримит autonomous turns в bb; 2.7.3 — скрытые turn'ы и пустые успехи](incidents/2026-12-05-kimi-290-autonomous-turns-verified.md) — живая проверка #5447/#5586 через плагин: notification/Stop-hook/cron turn'ы приходят как одиночные нативные bb-turn'ы, промпт во время них busy-ретраится и отвечается ровно раз; на 2.7.3 те же сценарии дают фильтрацию и пустые успехи со скрытой очередью.
+
 * [Kimi busy-отказ (-32600 turn.agent_busy) убивал turn в bb мгновенно](incidents/2026-12-05-kimi-busy-turn-agent-busy.md) — SDK ретраит только `-32003 session_busy`; fix v0.2.21: wire-шим на launch spec переводит точную форму Kimi в session_busy, bounded wait/retry SDK сохраняет turn живым, ambiguous end_turn не переотправляется.
 
 * [Kimi background Agent запуски теряют background-семантику](incidents/2026-12-05-kimi-background-agent-status.md) — dialect игнорировал `run_in_background`; fix сохраняет флаг и thread-scoped delegation completion, не смешивая его с отдельным Kimi autonomous-turn дефектом.

@@ -10,6 +10,14 @@
 //                  prompts answer with one agent_message_chunk + end_turn
 //   always-busy    every prompt is rejected busy
 //   end-turn-empty every prompt answers a bare end_turn with zero updates
+//   agent-turn     like busy-then-ok, but after the first successful prompt
+//                  the fake starts an engine-side turn on its own (Kimi 2.9.0
+//                  behavior from PRs #5447/#5586): FAKE_KIMI_NOTIFY_DELAY_MS
+//                  after that prompt's end_turn it streams
+//                  FAKE_KIMI_NOTIFY_TEXT as session/update chunks with no
+//                  prompt in flight, and for FAKE_KIMI_NOTIFY_WINDOW_MS any
+//                  prompt is rejected with the same busy error Kimi returns
+//                  while an agent-started turn runs
 //
 // Every session/prompt appends one line to FAKE_KIMI_PROMPT_LOG (when set) so
 // tests can count how many prompts actually reached the agent.
@@ -24,10 +32,15 @@ const BUSY_ERROR = {
 const mode = process.env.FAKE_KIMI_MODE ?? "busy-then-ok";
 const busyCount = Number.parseInt(process.env.FAKE_KIMI_BUSY_COUNT ?? "0", 10);
 const promptLog = process.env.FAKE_KIMI_PROMPT_LOG;
+const notifyDelayMs = Number.parseInt(process.env.FAKE_KIMI_NOTIFY_DELAY_MS ?? "250", 10);
+const notifyWindowMs = Number.parseInt(process.env.FAKE_KIMI_NOTIFY_WINDOW_MS ?? "1500", 10);
+const notifyText = process.env.FAKE_KIMI_NOTIFY_TEXT ?? "Background task finished: 4";
 const sessionId = "fake-kimi-session-1";
 
 let promptCount = 0;
 let buffer = "";
+let agentTurnBusyUntil = 0;
+let agentTurnScheduled = false;
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -40,6 +53,31 @@ function recordPrompt() {
   }
 }
 
+function sendChunk(text) {
+  send({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: {
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      },
+    },
+  });
+}
+
+function scheduleAgentTurn() {
+  if (agentTurnScheduled) {
+    return;
+  }
+  agentTurnScheduled = true;
+  setTimeout(() => {
+    agentTurnBusyUntil = Date.now() + notifyWindowMs;
+    sendChunk(notifyText);
+  }, notifyDelayMs);
+}
+
 function handlePrompt(request) {
   recordPrompt();
   if (mode === "always-busy" || (mode === "busy-then-ok" && promptCount <= busyCount)) {
@@ -50,18 +88,15 @@ function handlePrompt(request) {
     send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
     return;
   }
-  send({
-    jsonrpc: "2.0",
-    method: "session/update",
-    params: {
-      sessionId,
-      update: {
-        sessionUpdate: "agent_message_chunk",
-        content: { type: "text", text: "ok from fake kimi" },
-      },
-    },
-  });
+  if (mode === "agent-turn" && Date.now() < agentTurnBusyUntil) {
+    send({ jsonrpc: "2.0", id: request.id, error: BUSY_ERROR });
+    return;
+  }
+  sendChunk("ok from fake kimi");
   send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
+  if (mode === "agent-turn") {
+    scheduleAgentTurn();
+  }
 }
 
 function handleRequest(request) {

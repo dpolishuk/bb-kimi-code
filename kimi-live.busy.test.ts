@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { KIMI_BUSY_SHIM_PROGRAM } from "./src/busy-shim.js";
+import { kimiCommand, probeKimiVersion } from "./kimi-live.harness.js";
 
 // Live coverage for the Kimi busy contract against a real `kimi acp`. ACP
 // serializes prompts per session, so the busy rejection is provoked
@@ -138,7 +139,8 @@ function sendConcurrentPrompts(acp: ReturnType<typeof startAcpChild>, sessionId:
 }
 
 itLive("kimi rejects a concurrent prompt with the exact -32600 turn.agent_busy contract", async () => {
-  const acp = startAcpChild("kimi", ["acp"]);
+  console.info(`busy live probe against kimi ${probeKimiVersion()} at ${kimiCommand()}`);
+  const acp = startAcpChild(kimiCommand(), ["acp"]);
   try {
     const sessionId = await openSession(acp);
     sendConcurrentPrompts(acp, sessionId);
@@ -152,21 +154,23 @@ itLive("kimi rejects a concurrent prompt with the exact -32600 turn.agent_busy c
     expect(rejected.error?.data?.code).toBe("turn.agent_busy");
     expect(rejected.error?.message).toContain("another turn is already in progress");
 
-    // The running turn is undisturbed by the rejection.
-    const finished = await acp.respond(3);
+    // The running turn is undisturbed by the rejection. A 400-line poem at
+    // max thinking effort can take minutes; the contract under test is the
+    // rejection above, not generation latency.
+    const finished = await acp.respond(3, 300_000);
     expect(finished.error).toBeUndefined();
     expect(finished.result?.stopReason).toBe("end_turn");
   } finally {
     acp.child.kill("SIGTERM");
   }
-}, 180_000);
+}, 360_000);
 
 itLive("the busy shim translates the live rejection to session_busy and keeps the wire intact", async () => {
   const acp = startAcpChild(process.execPath, [
     "-e",
     KIMI_BUSY_SHIM_PROGRAM,
     "--",
-    "kimi",
+    kimiCommand(),
     "acp",
   ]);
   try {
@@ -183,10 +187,10 @@ itLive("the busy shim translates the live rejection to session_busy and keeps th
     expect(rejected.error?.data?.code).toBe("turn.agent_busy");
     expect(rejected.error?.message).toContain("another turn is already in progress");
 
-    const finished = await acp.respond(3);
+    const finished = await acp.respond(3, 300_000);
     expect(finished.error).toBeUndefined();
     expect(finished.result?.stopReason).toBe("end_turn");
   } finally {
     acp.child.kill("SIGTERM");
   }
-}, 180_000);
+}, 360_000);

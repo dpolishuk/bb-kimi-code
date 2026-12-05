@@ -2,6 +2,26 @@
 
 ## 2026-12-05
 
+* **Verify (br-xi4.3)**: Kimi 2.9.0 подтверждённо чинит autonomous turns для bb —
+  живой прогон пяти сценариев через реальный plugin bridge/assembler на
+  изолированном бинаре 2.9.0 (sha256 сверен) против установленного 2.7.3.
+  2.9.0: notification-turn фоновой задачи, Stop-hook continuation и cron-turn
+  стримятся как ровно один нативный bb-turn; промпт во время них отклоняется
+  `turn.agent_busy`, busy-shim + SDK retry доставляют его ровно один раз —
+  пустых успешных turn'ов и скрытой очереди нет. 2.7.3: все пять сценариев
+  RED с сигнатурами дефектов (фильтрация turn'ов; пустой `end_turn` +
+  `provider.warning` + молчаливая очередь промпта; журнал показал, что движок
+  continuation выполнял — фильтровал ACP). Продакшн-код не менялся: SDK
+  0.6.138 agent-turns + shim из Task 2 покрывают fix. Новое:
+  `kimi-live.autonomous.test.ts` (5 live-сценариев),
+  `kimi-autonomous.bridge.test.ts` + режим `agent-turn` фейкового агента
+  (детерминированная regression в `npm test`), `kimi-live.harness.ts`
+  (`BB_KIMI_COMMAND` для busy/conformance/delegation/autonomous — минимальная
+  reusable-часть br-76r.1, сама задача не закрыта). `npm test` 103 passed
+  (два baseline-падения scoped-OAuth из PR #15 не затронуты), typecheck и
+  build чистые. Подробности и границы — в
+  [инциденте](incidents/2026-12-05-kimi-290-autonomous-turns-verified.md).
+
 * **Fix (busy turns)**: Kimi busy-отказ `-32600` + `data.code="turn.agent_busy"`
   больше не убивает turn мгновенно. Новый `src/busy-shim.ts` — wire-нормализатор
   на границе launch spec (`node -e` шим, self-contained для enrolled hosts):

@@ -77,6 +77,23 @@ BB_KIMI_HOST_ENTRY=./dist/host.js BB_KIMI_LIVE=1 \
 Первый тест дополнительно отклоняет argument JSON в `item.progress`; второй
 проверяет именно результат `bb plugin build`, а не исходный `host.ts`.
 
+`BB_KIMI_COMMAND` обслуживается общим `kimi-live.harness.ts` и действует в
+`kimi-live.busy`, `kimi-live.conformance`, `kimi-live.delegation` и
+`kimi-live.autonomous` (остальные live-файлы — scope br-76r.1). Каждый прогон
+печатает фактическую версию бинаря. Версионное сравнение autonomous-turns
+(#5447/#5586: 2.9.0 — зелёный, 2.7.3 — дефектные RED-сигнатуры):
+
+```
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/tmp/kimi-290/kimi \
+  npx vitest run kimi-live.autonomous.test.ts
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/usr/local/bin/kimi \
+  npx vitest run kimi-live.autonomous.test.ts
+```
+
+Без живого kimi ту же механику (agent-started turn как один bb-turn,
+busy-retry промпта внутри него) покрывает `kimi-autonomous.bridge.test.ts`
+на фейковом ACP-агенте в обычном `npm test`.
+
 ## 4. Record/replay паритет (для bridge с реальным провайдером)
 
 - Запись: запустить host-демон с `BB_PROVIDER_BRIDGE_RECORD_DIR=<dir>` и прогнать тред на провайдере; bridge с дочерним CLI дополнительно вызывает `experimental_recordProviderChildIo` сразу после `spawn()`.[^providers-ref]
