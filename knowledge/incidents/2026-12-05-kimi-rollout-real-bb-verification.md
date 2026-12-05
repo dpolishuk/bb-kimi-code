@@ -21,6 +21,9 @@ sources:
   - id: cron-reread
     resource: bb thread log thr_h4pa94xrv5 --json --all (1534 события, перечитка br-xi4.9)
     title: Cron-steer'ы — reject -32600 через шим, видимый failed за 8.4/10.3 с; «12+ мин удержания» опровергнуто
+  - id: xi49-smoke
+    resource: bb thread log thr_dms6ekx78y / thr_6hegp6396c / thr_btmd6rvdnp / thr_gv44ssmxp7 / thr_5w8ntatqyp / thr_antsp663ry / thr_xznve7629h
+    title: Повторный real-bb smoke на финальном коммите b42120b (br-xi4.9) — все сценарии зелёные
   - id: engine-wire
     resource: /root/.kimi-code/sessions/*/agents/main/wire.jsonl
     title: Движковый журнал (origin turns, runInBackground, cron) — только как свидетельство, не для ассертов bb
@@ -72,10 +75,16 @@ mycaller.xyz, permission full, bounded prompts; ассерты по `bb thread l
 (нативные события), файлам на диске и журналу движка (как свидетельство).
 
 1. **Live command output** (`thr_9qubc5i8kr`): команда
-   `for i in 1..6; echo tick-$i; sleep 3` — шесть инкрементальных
-   `item/commandExecution/outputDelta` (tick-1..6, каждый ровно раз) с
-   3-секундным каденсом ДО `item/completed`; финальный `aggregatedOutput` без
-   дубликатов; `turn/completed completed`; 0 provider error/unhandled/warning.
+   `for i in 1..6; echo tick-$i; sleep 3` — `item/commandExecution/outputDelta`
+   с tick-1 пришёл через ~0.5 с после старта команды, за ~18 с до её конца
+   (вывод виден, пока команда бежит), финальный `aggregatedOutput` содержит
+   каждый tick ровно один раз без дубликатов; `turn/completed completed`;
+   0 provider error/unhandled/warning. *(Уточнение br-xi4.9: персистентные
+   события показывают один инкрементальный outputDelta + полный финальный
+   вывод — каденс снапшотов принадлежит движку; первичная формулировка «шесть
+   инкрементальных дельт с 3-секундным каденсом» была преувеличением.
+   Повторный smoke на финальном артефакте `thr_dms6ekx78y` дал идентичную
+   форму.)*
 2. **Background Agent + file** (`thr_ybdvxtfcyn`, `thr_vb2s9rqdtg`):
    фоновый субагент (`run_in_background: true`, wire: `runInBackground: true`)
    пишет файл — native fileChange с реальным diff, файл на диске, без
@@ -95,6 +104,39 @@ mycaller.xyz, permission full, bounded prompts; ассерты по `bb thread l
    `-32600 turn.agent_busy`, транслированы шимом и видимо завершились failed
    за секунды — см. раздел про cron-turn'ы ниже (первичная трактовка
    «удержания» была опровергнута перечиткой событий в br-xi4.9).
+
+## Повторный smoke на финальном артефакте (br-xi4.9, commit `b42120b`)
+
+После ремедиации ревью плагин переустановлен из ветки на финальном коммите
+(`b42120b08b15`, `bb plugin update`; Kimi 2.9.0 на обоих подключённых
+хостах), сценарии повторены в изолированных тредах `/tmp/bb-smoke-xi49/ws-*`
+(ассерты по персистентным нативным событиям; все треды остановлены и
+заархивированы после снятия доказательств):
+
+1. **Live output** (`thr_dms6ekx78y`): outputDelta с tick-1 через ~0.5 с
+   после старта команды (за ~18 с до конца), финальный `aggregatedOutput`
+   без дубликатов, `turn/completed completed`, 0 provider error/unhandled —
+   форма идентична rollout-треду.
+2. **Background Agent + file** (`thr_6hegp6396c`): `item/delegation/completed`
+   с `background: true` на thread scope; fileChange с реальным diff (add);
+   notification-turn отдельным bb-turn'ом; файл на диске; 0 unhandled.
+3. **No-turn write** (`thr_btmd6rvdnp`): запись субагента через 48 с ПОСЛЕ
+   конца launch-turn'а → ровно один fileChange с diff в bounded turn'е,
+   0 provider/unhandled; файл на диске.
+4. **Busy visible** (`thr_5w8ntatqyp`): steer во время cron-turn'а
+   (длинный poem-turn) → `provider/error`
+   `{"code":"turn.agent_busy","reason":"session_busy"}` и
+   `turn/completed failed` через **7.2 с** после steer'а; cron-turn'ы
+   продолжились. Контрольный steer в паузу между короткими cron-turn'ами
+   (`thr_gv44ssmxp7`) доставлен и отвечен ровно раз — обе ветви busy-пути
+   подтверждены.
+5. **Retry progress** (`thr_antsp663ry`, model double): персистентный item
+   несёт «retrying (attempt 2)» → «retrying (attempt 3)» → «Recovered after
+   retries.» в этом порядке; ровно 3 запроса к double; `turn/completed
+   completed`, 0 provider/error.
+6. **Failed turn** (`thr_xznve7629h`, double всегда 503): typed
+   `provider/error` (`provider.api_error` с причиной double) и
+   `turn/completed failed` — без пустого успеха.
 
 ## Найден и исправлен дефект: background launch title
 

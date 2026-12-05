@@ -28,7 +28,18 @@
   только в собранных событиях);
   runbook пинит 2.7.3 бинарь (`/root/.kimi-code/bin/kimi-2.7.3.backup`) для
   сравнения; списки покрытия `BB_KIMI_COMMAND` дополнены fs-write/progress.
-  package-lock синхронизирован с 0.2.21.
+  package-lock синхронизирован с 0.2.21. Плагин переустановлен на финальном
+  коммите `b42120b` (bb plugin update из git-ветки; Kimi 2.9.0 на обоих
+  хостах); повторный real-bb smoke в изолированных тредах (все остановлены и
+  заархивированы): live output (форма идентична rollout'у — уточнён
+  пересчёт дельт в сценарии 1), background+file (`background: true`, thread
+  scope, diff), no-turn write через 48 с после launch-turn'а (0
+  unhandled), busy-visible (steer в poem-cron-turn → provider/error
+  `turn.agent_busy`/`session_busy` + failed через 7.2 с; контрольный steer
+  в паузу доставлен ровно раз), retry progress (attempt 2 → 3 → ответ,
+  3 запроса к double), failed turn (typed `provider.api_error`, failed).
+  Треды: `thr_dms6ekx78y`, `thr_6hegp6396c`, `thr_btmd6rvdnp`,
+  `thr_gv44ssmxp7`, `thr_5w8ntatqyp`, `thr_antsp663ry`, `thr_xznve7629h`.
 
 * **Remediation (br-xi4.8, bounded discovery + герметичные тесты)**:
   `readKimiProviderList` больше не висит на процессе, игнорирующем SIGTERM, —
