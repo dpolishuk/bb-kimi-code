@@ -51,7 +51,13 @@ sources:
   бинарь идентичен верифицированному `/tmp/kimi-290/kimi`, sha256
   `1ff0f4d4…`). Reversible: бэкапы `kimi-2.7.3.backup` (mycaller.xyz),
   `kimi-2.5.3.backup` (Mac mini) + автоматический `kimi.bak`. Креды не
-  тронуты. `bb updates status` показывает 2.9.0 на обоих.
+  тронуты. `bb updates status` показывает 2.9.0 на обоих; на Mac mini версия
+  дополнительно подтверждена `kimi --version` через `bb terminal`. Mac mini —
+  server-хост: серверный код плагина (декларация, usage RPC из PR #15)
+  выполняется там; end-to-end тред на нём не создать — у проекта bb-kimi-code
+  нет source checkout на этом хосте (`HTTP 409 No project source configured`),
+  поэтому bridge-треды проекта идут на mycaller.xyz. Host-артефакт моста
+  доставляется content-addressed платформой при первом треде на хосте.
 - **Baseline**: в ветку влит существующий PR #15 (scoped OAuth usage) без
   переписывания — два baseline-падения maintenance устранены, весь suite
   зелёный. Зависимость раскрыта в PR.
