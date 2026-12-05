@@ -337,10 +337,14 @@ it("keeps a failed autonomous write an error with no successful fileChange and n
   const log = fsWriteLogEntries(writeLog);
   expect(log[0]?.error).toMatchObject({ code: -32000 });
   expect(existsSync(outsidePath)).toBe(false);
-  for (const change of fileChangesFor(session.threadId, outsidePath)) {
-    const item = change.item as { status?: string };
-    expect(item.status).toBe("failed");
-  }
+  // Exactly one fileChange for the path, and it is failed: a zero-length loop
+  // here would pass vacuously even if the write never surfaced at all.
+  const changes = fileChangesFor(session.threadId, outsidePath);
+  expect(
+    changes,
+    `expected exactly one failed fileChange for ${outsidePath}, got ${JSON.stringify(events(session.threadId).map((event) => event.type))}`,
+  ).toHaveLength(1);
+  expect((changes[0]!.item as { status?: string }).status).toBe("failed");
   expect(turnEvents(session.threadId, "turn/started").length).toBe(
     turnEvents(session.threadId, "turn/completed").length,
   );

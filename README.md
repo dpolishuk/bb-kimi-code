@@ -95,10 +95,12 @@ only after the command ends, and failed model requests end as empty
 `end_turn` turns. The plugin's quota guard (typed rate-limit error with the
 reset time) works on all supported versions.
 
-The plugin adds its own wire shims on top of the pinned SDK (no SDK upgrade
-needed): `turn.agent_busy` → `session_busy` translation, turn-less
+The plugin adds its own wire normalization on top of the pinned SDK (no SDK
+upgrade needed), applied by one self-contained `node -e` normalizer process
+per session: `turn.agent_busy` → `session_busy` translation, turn-less
 `fs/write_text_file` visibility, and live-output status normalization. Each
-has a `BB_KIMI_*=0` kill switch (see the bundled `kimi-code` skill).
+transform has a `BB_KIMI_*=0` kill switch (see the bundled `kimi-code`
+skill).
 
 ## Requirements
 

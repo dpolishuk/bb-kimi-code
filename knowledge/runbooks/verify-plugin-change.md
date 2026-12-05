@@ -109,7 +109,8 @@ BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/tmp/kimi-290/kimi \
 
 Детерминированный уровень без живого kimi — `kimi-progress.bridge.test.ts`
 (режимы `fail-turn` / `retry-progress` / `live-output` фейкового агента) и
-`live-output-shim.test.ts` в обычном `npm test`; replay —
+`wire-shim.test.ts` (консолидированный нормализатор: live-output, fs-write,
+busy трансформации + lifecycle) в обычном `npm test`; replay —
 `fixtures-progress.test.ts` по `recordings/live-command-output.ndjson`.
 
 ## 4. Record/replay паритет (для bridge с реальным провайдером)

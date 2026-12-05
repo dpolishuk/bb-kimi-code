@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, expect, it } from "vitest";
 
-import { KIMI_BUSY_SHIM_PROGRAM } from "./src/busy-shim.js";
+import { KIMI_WIRE_SHIM_PROGRAM } from "./src/wire-shim.js";
 import { kimiCommand, probeKimiVersion } from "./kimi-live.harness.js";
 
 // Live coverage for the Kimi busy contract against a real `kimi acp`. ACP
@@ -13,9 +13,9 @@ import { kimiCommand, probeKimiVersion } from "./kimi-live.harness.js";
 // deterministically: prompt #2 is written while prompt #1 is still in flight.
 // The first test pins the upstream wire contract (-32600 +
 // data.code "turn.agent_busy", retained by Kimi PR #5447); the second runs
-// the same probe through the plugin's busy shim and pins the translated
-// session_busy shape the SDK retries on. Spends a few model tokens, so it
-// runs only when BB_KIMI_LIVE=1 is set explicitly.
+// the same probe through the plugin's consolidated wire shim (busy transform
+// on) and pins the translated session_busy shape the SDK retries on. Spends a
+// few model tokens, so it runs only when BB_KIMI_LIVE=1 is set explicitly.
 const LIVE = process.env.BB_KIMI_LIVE === "1";
 const itLive = LIVE ? it : it.skip;
 
@@ -165,11 +165,12 @@ itLive("kimi rejects a concurrent prompt with the exact -32600 turn.agent_busy c
   }
 }, 360_000);
 
-itLive("the busy shim translates the live rejection to session_busy and keeps the wire intact", async () => {
+itLive("the wire shim translates the live rejection to session_busy and keeps the wire intact", async () => {
   const acp = startAcpChild(process.execPath, [
     "-e",
-    KIMI_BUSY_SHIM_PROGRAM,
+    KIMI_WIRE_SHIM_PROGRAM,
     "--",
+    "busy=1,fs-write=1,live-output=1",
     kimiCommand(),
     "acp",
   ]);

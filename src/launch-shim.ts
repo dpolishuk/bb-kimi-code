@@ -1,16 +1,18 @@
-// Shared launch-spec routing for the plugin's wire shims (busy-shim,
-// fs-write-shim). Session-creating bridge requests carry the agent launch
-// spec; the router rewrites it so the agent runs behind a self-contained
-// `node -e` wire normalizer. Enrolled hosts receive only the bundled host
-// artifact, so the shim program travels inside it and argv carries the
-// original launch command.
+// Shared launch-spec routing for the plugin's wire shim. Session-creating
+// bridge requests carry the agent launch spec; the router rewrites it so the
+// agent runs behind a self-contained `node -e` wire normalizer. Enrolled
+// hosts receive only the bundled host artifact, so the shim program travels
+// inside it and argv carries the original launch command. `launchArgs` are
+// static tokens inserted between `--` and the original command (the wire shim
+// passes its per-transform kill-switch flags there, so the agent child's env
+// stays untouched).
 
 type BridgeLike = {
   handleLine: (line: string) => void;
 };
 
 interface LaunchShimOptions {
-  enabled?: boolean;
+  launchArgs?: string[];
 }
 
 const SESSION_LAUNCH_METHODS = new Set([
@@ -31,18 +33,15 @@ export function routeKimiLaunchesThroughProgram<B extends BridgeLike>(
   program: string,
   options: LaunchShimOptions = {},
 ): B {
-  if (options.enabled === false) {
-    return bridge;
-  }
   return {
     ...bridge,
     handleLine(line: string) {
-      bridge.handleLine(rewriteSessionLaunchLine(line, program));
+      bridge.handleLine(rewriteSessionLaunchLine(line, program, options.launchArgs ?? []));
     },
   } as B;
 }
 
-function rewriteSessionLaunchLine(line: string, program: string): string {
+function rewriteSessionLaunchLine(line: string, program: string, launchArgs: string[]): string {
   if (!line.includes("acpLaunchSpec")) {
     return line;
   }
@@ -58,17 +57,17 @@ function rewriteSessionLaunchLine(line: string, program: string): string {
   if (!SESSION_LAUNCH_METHODS.has(message.method)) {
     return line;
   }
-  if (!rewriteLaunchSpecs(message.params, program)) {
+  if (!rewriteLaunchSpecs(message.params, program, launchArgs)) {
     return line;
   }
   return JSON.stringify(message);
 }
 
-function rewriteLaunchSpecs(value: unknown, program: string): boolean {
+function rewriteLaunchSpecs(value: unknown, program: string, launchArgs: string[]): boolean {
   if (Array.isArray(value)) {
     let changed = false;
     for (const entry of value) {
-      changed = rewriteLaunchSpecs(entry, program) || changed;
+      changed = rewriteLaunchSpecs(entry, program, launchArgs) || changed;
     }
     return changed;
   }
@@ -78,15 +77,15 @@ function rewriteLaunchSpecs(value: unknown, program: string): boolean {
   let changed = false;
   for (const [key, entry] of Object.entries(value)) {
     if (key === "acpLaunchSpec" && isRecord(entry)) {
-      changed = rewriteLaunchSpec(entry, program) || changed;
+      changed = rewriteLaunchSpec(entry, program, launchArgs) || changed;
       continue;
     }
-    changed = rewriteLaunchSpecs(entry, program) || changed;
+    changed = rewriteLaunchSpecs(entry, program, launchArgs) || changed;
   }
   return changed;
 }
 
-function rewriteLaunchSpec(spec: Record<string, unknown>, program: string): boolean {
+function rewriteLaunchSpec(spec: Record<string, unknown>, program: string, launchArgs: string[]): boolean {
   if (typeof spec.command !== "string" || spec.command === "") {
     return false;
   }
@@ -102,7 +101,7 @@ function rewriteLaunchSpec(spec: Record<string, unknown>, program: string): bool
   }
   const originalCommand = spec.command;
   spec.command = process.execPath;
-  spec.args = ["-e", program, "--", originalCommand, ...args];
+  spec.args = ["-e", program, "--", ...launchArgs, originalCommand, ...args];
   return true;
 }
 

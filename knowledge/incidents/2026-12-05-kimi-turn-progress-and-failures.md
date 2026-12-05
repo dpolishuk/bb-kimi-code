@@ -108,6 +108,14 @@ fs-write-шимом update'ы всегда несут status и не затра�
 session/load идёт мимо translator'а (`session.model.applySessionUpdate`).
 Выключатель: `BB_KIMI_LIVE_OUTPUT_SHIM=0`.
 
+> **Аддендум (2026-12-05, br-xi4.7):** три вложенных shim-процесса
+> консолидированы в один self-contained нормализатор `src/wire-shim.ts`
+> (порядок трансформаций на agent-строку: live-output → fs-write → busy;
+> launch spec `node -e <program> -- <flags> kimi acp`). Описанная выше
+> трёхпроцессная композиция — историческая; поведение и выключатели
+> сохранены, stderr ребёнка теперь дренируется. См.
+> [решение](../decisions/wire-shim-inner-spawn.md) и `knowledge/log.md`.
+
 ## Quota gate — сохранён (не redundant)
 
 #5357 даёт видимый типизированный `provider/error`, но БЕЗ recovery hint:

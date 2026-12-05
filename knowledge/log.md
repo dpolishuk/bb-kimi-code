@@ -2,6 +2,29 @@
 
 ## 2026-12-05
 
+* **Remediation (br-xi4.7, консолидация wire-шимов)**: три вложенных
+  `node -e` процесса (busy → fs-write → live-output) заменены одним
+  self-contained нормализатором `src/wire-shim.ts`
+  (`node -e <program> -- busy=1,fs-write=1,live-output=1 kimi acp`) с
+  фиксированным внутренним порядком трансформаций на agent-строку:
+  live-output → fs-write → busy. Kill-switch'и
+  `BB_KIMI_BUSY_SHIM`/`BB_KIMI_FS_WRITE_SHIM`/`BB_KIMI_LIVE_OUTPUT_SHIM`
+  сохранены независимыми — едут статичным argv-токеном, env ребёнка не
+  мутируется; RED-дискриминация каждого switch'а подтверждена на bridge
+  suites. Закрыты находки ревью: stderr ребёнка дренируется и форвардится
+  (старый fs-write шим дедлокнулся на полном 64 KiB pipe-буфере — RED-проба,
+  регрессионный тест 256 KiB); SIGTERM-тесты детерминированы
+  (readiness-маркер ребёнка + exit 42 во всех kill-switch конфигурациях,
+  мутационная проба подтвердила дискриминацию, tautological дизъюнкция
+  удалена); failed-write bridge-тест ассертит ровно один failed fileChange
+  (RED через kill-switch). Модули `src/busy-shim.ts`, `src/fs-write-shim.ts`,
+  `src/live-output-shim.ts` и их тесты удалены после переноса покрытия в
+  `wire-shim.test.ts` (46 тестов). Отклонение от portable-process правила
+  (raw spawn внутри self-contained программы) зафиксировано как узкое
+  исключение в AGENTS.md и [решении](decisions/wire-shim-inner-spawn.md) с
+  доказательствами по SDK 0.6.138. Поведение не изменено: весь suite,
+  typecheck, build, bridge suites на source/dist и replay зелёные.
+
 * **Rollout (br-xi4.6, v0.2.21)**: reliability-фиксы epic `br-xi4` выкачены и
   проверены в реальном bb. Плагин `kimi-code@0.2.21` установлен из git-ветки
   (remote-сервер; резолв `e511b92e374a`, source/dist согласованы), Kimi 2.9.0

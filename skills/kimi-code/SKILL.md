@@ -64,10 +64,11 @@ unreachable or stale, and `BB_KIMI_QUOTA_GATE=0` turns it off.
 Kimi delegates file writes to bb over ACP `fs/write_text_file`. An in-turn
 edit shows as one native file change (the write merges into the edit tool
 call). A write with no open turn — a background subagent's edit — is wrapped
-by the plugin's fs-write shim in a synthesized edit tool call carrying the
-real path, so bb opens a bounded turn and shows the change with its real
-diff instead of dropping it to an unhandled provider event; a failed write
-shows as a failed file change. `BB_KIMI_FS_WRITE_SHIM=0` turns the shim off.
+by the plugin's wire shim (one `node -e` normalizer process per session) in a
+synthesized edit tool call carrying the real path, so bb opens a bounded turn
+and shows the change with its real diff instead of dropping it to an
+unhandled provider event; a failed write shows as a failed file change.
+`BB_KIMI_FS_WRITE_SHIM=0` turns the fs-write transform off.
 
 ## Background and autonomous turns (Kimi 2.9.0)
 
@@ -86,9 +87,9 @@ empty successes):
   pauses can split one engine turn into a few bounded bb turns at the quiet
   window — no content is duplicated).
 - **File writes from background agents stay visible.** A subagent write that
-  arrives with no open turn is wrapped by the fs-write shim into a bounded
-  turn with a native fileChange (real diff) instead of an unhandled provider
-  event.
+  arrives with no open turn is wrapped by the wire shim's fs-write transform
+  into a bounded turn with a native fileChange (real diff) instead of an
+  unhandled provider event.
 
 ## Busy prompts
 
@@ -96,18 +97,19 @@ A prompt sent while Kimi is mid-turn (including during an autonomous turn) is
 not lost and not answered with an empty success:
 
 - During a regular or notification turn the engine rejects the concurrent
-  prompt (`-32600` / `turn.agent_busy`); the plugin's busy shim translates
+  prompt (`-32600` / `turn.agent_busy`); the plugin's wire shim translates
   that exact shape to the `session_busy` form the pinned SDK retries, so the
   prompt is delivered once the running turn finishes — answered exactly once,
   in the same bb turn. A persistent busy ends as a visible provider error
-  with Kimi's real reason. `BB_KIMI_BUSY_SHIM=0` turns the shim off.
+  with Kimi's real reason. `BB_KIMI_BUSY_SHIM=0` turns the busy transform off.
 - **Limitation (cron turns):** a prompt sent *during a scheduled cron turn*
   is held by Kimi's ACP server without a rejection and without a response
   while recurring cron fires keep the session busy — the bb turn stays open
   with no error and no further updates until the cron activity stops (stop
   the thread or delete the cron job to recover). This is upstream engine
-  behavior (the prompt is queued, not rejected, so the busy shim does not
-  apply); avoid steering into a thread while a frequent cron job is active.
+  behavior (the prompt is queued, not rejected, so the busy transform does
+  not apply); avoid steering into a thread while a frequent cron job is
+  active.
 
 ## Turn progress and failures (Kimi 2.9.0)
 
@@ -125,9 +127,9 @@ Verified against CLI 2.9.0 (2.7.3 lacks all three behaviors):
   the message fallback).
 - **Long commands stream output live.** With no editor terminal (bb's case),
   a running command's cumulative output reaches bb while the command runs,
-  and the final result is not duplicated. The plugin's live-output shim adds
-  the `in_progress` status the pinned SDK requires to Kimi's status-less
-  snapshots; `BB_KIMI_LIVE_OUTPUT_SHIM=0` turns the shim off.
+  and the final result is not duplicated. The plugin's wire shim adds the
+  `in_progress` status the pinned SDK requires to Kimi's status-less
+  snapshots; `BB_KIMI_LIVE_OUTPUT_SHIM=0` turns the live-output transform off.
 
 These need CLI 2.9.0 on the host; older CLIs keep the previous behavior
 (silent retries, output only after the command ends, empty successful turns

@@ -86,6 +86,15 @@ session/load не трекается — как SDK), и для fs/write без 
 
 `BB_KIMI_FS_WRITE_SHIM=0` выключает шим (тесты, записи).
 
+> **Аддендум (2026-12-05, br-xi4.7):** `src/fs-write-shim.ts` консолидирован
+> вместе с busy/live-output шимами в один self-contained нормализатор
+> `src/wire-shim.ts` (один `node -e` процесс на сессию вместо трёх вложенных;
+> порядок на agent-строку: live-output → fs-write → busy). Описанная выше
+> двухпроцессная композиция — историческая; поведение, выключатель и
+> merge-семантика сохранены, stderr ребёнка теперь дренируется (старый шим
+> мог дедлокнуть агента на полном pipe-буфере). См.
+> [решение](../decisions/wire-shim-inner-spawn.md) и `knowledge/log.md`.
+
 ## Проверка
 
 - RED до fix: `kimi-fs-write.bridge.test.ts` (режимы `fs-write-merged` /

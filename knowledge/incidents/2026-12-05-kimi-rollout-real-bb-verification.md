@@ -130,6 +130,12 @@ SIGKILL в idle и mid-conversation — shim выходит); у сирот stdi
 смерть bridge корректно гасит цепочку. Детерминированного RED нет — fix не
 вносился (epic: no unverified claims); зафиксировано как открытый вопрос.
 
+> **Аддендум (2026-12-05, br-xi4.7):** три вложенных shim-процесса заменены
+> одним wire-нормализатором (`src/wire-shim.ts`) — production-цепочка теперь
+> (bridge worker → wire shim → kimi), процессная поверхность для сирот
+> сокращена. Поведение exit-путей (stdin EOF, смерть ребёнка, сигналы)
+> сохранено и покрыто `wire-shim.test.ts`.
+
 ## Проверка (полный набор на deliverable)
 
 - `npm test`: 174 passed, 0 failed (после merge PR #15); `tsc --noEmit`

@@ -86,6 +86,13 @@ update'ов — квота/тихие отказы) — это result, а не e
 ретраев завершается видимым `provider.error` с реальной причиной Kimi —
 не generic-предупреждением «ended the turn without replying».
 
+> **Аддендум (2026-12-05, br-xi4.7):** `src/busy-shim.ts` консолидирован
+> вместе с fs-write/live-output шимами в один self-contained нормализатор
+> `src/wire-shim.ts` (один `node -e` процесс на сессию вместо трёх вложенных;
+> busy — последняя трансформация на agent-строку). Описанная выше механика
+> busy-переписи и выключатель сохранены без изменений. См.
+> [решение](../decisions/wire-shim-inner-spawn.md) и `knowledge/log.md`.
+
 ## Проверка
 
 - RED (до реализации): `kimi-busy.bridge.test.ts` — реальный SDK bridge +
