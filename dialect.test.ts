@@ -1,3 +1,4 @@
+import { experimental_createDeltaAssembler as createDeltaAssembler } from "@get-bb/plugin-sdk/provider-bridge/testing";
 import { describe, expect, it } from "vitest";
 
 import { kimiAcpDialect } from "./src/dialect.js";
@@ -344,6 +345,72 @@ describe("the kimi ACP dialect subagent classification", () => {
       background: false,
     });
     expect(classified?.presentation.detail).toBe("coder");
+  });
+
+  it("keeps background Agent launches background through the real delta assembler", () => {
+    const event = {
+      sessionUpdate: "tool_call" as const,
+      toolCallId: "0:tool_background",
+      title: "Launching explore agent: Inspect current status",
+      kind: "other" as const,
+      status: "pending" as const,
+      rawInput: {
+        description: "Inspect current status",
+        prompt: "Inspect the current runtime status",
+        subagent_type: "explore",
+        run_in_background: true,
+      },
+    };
+    const opened = kimiAcpDialect.classifyToolCall?.(event);
+    const closed = kimiAcpDialect.classifyToolCall?.({
+      ...event,
+      sessionUpdate: "tool_call_update",
+      status: "completed",
+    });
+    if (!opened || !closed) throw new Error("Expected Agent classifications");
+
+    const threadId = "thr_background";
+    const assembler = createDeltaAssembler({ providerId: "kimi-code" });
+    assembler.assemble({ threadId, deltas: [{ kind: "turn.open" }] });
+    const started = assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.open",
+        key: { providerItemId: event.toolCallId },
+        item: opened.item,
+        presentation: opened.presentation,
+      }],
+    });
+    const completed = assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.close",
+        key: { providerItemId: event.toolCallId },
+        status: "completed",
+        item: closed.item,
+        presentation: closed.presentation,
+      }],
+    });
+
+    expect(started).toContainEqual(expect.objectContaining({
+      type: "item/started",
+      item: expect.objectContaining({
+        type: "delegation",
+        background: true,
+        presentation: expect.objectContaining({
+          label: { pending: "Launching subagent", completed: "Launched subagent" },
+        }),
+      }),
+    }));
+    expect(completed).toContainEqual(expect.objectContaining({
+      type: "item/delegation/completed",
+      scope: { kind: "thread" },
+      item: expect.objectContaining({ background: true, status: "completed" }),
+    }));
+    expect(kimiAcpDialect.classifyToolCall?.({
+      ...event,
+      rawInput: { ...event.rawInput, run_in_background: false },
+    })?.item).toMatchObject({ background: false });
   });
 
   it("leaves non-Agent tools to the generic classifier", () => {

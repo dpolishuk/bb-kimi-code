@@ -1,5 +1,18 @@
 # Directory Update Log
 
+## 2026-12-05
+
+* **Fix (background status)**: `Agent.rawInput.run_in_background` больше не
+  теряется при ACP classification. Background delegation получает корректные
+  launch/launched labels и завершается на thread scope; omitted/false сохраняет
+  foreground semantics. Regression через настоящий delta assembler сначала
+  воспроизвёл `background=false`, затем прошёл; typecheck, build и live
+  delegation на Kimi 2.7.3/`dist/host.js` зелёные. Полный unit сохраняет два
+  не связанных с изменением scoped-OAuth baseline failure из области PR #15.
+  Скрытые autonomous turns, busy mismatch и no-turn file writes остаются в
+  epic `br-xi4`. Подробности — в
+  [инциденте](incidents/2026-12-05-kimi-background-agent-status.md).
+
 ## 2026-11-24
 
 * **Fork (v0.2.20)**: running/tip fork восстанавливается через существующий get-bb/bb#7231

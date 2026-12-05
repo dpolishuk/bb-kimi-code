@@ -8,10 +8,10 @@ import { readKimiUsage } from "./kimi-usage.js";
 // kimi emits its Agent and AgentSwarm tools over ACP as kind "other" with the
 // tool name in the title: "Agent" / "AgentSwarm" at open, then "Launching
 // <type> agent: <description>" / "Launching agent swarm: <description>" on the
-// in_progress update whose rawInput carries { prompt, description } /
-// { description, prompt_template, items } (live recordings 2026-10-23/24,
-// kimi-live.delegation.test.ts and kimi-live.swarm.test.ts). kimi sends no
-// _meta tool identity, so the title is the only identity signal.
+// in_progress update whose rawInput carries { prompt, description,
+// run_in_background } / { description, prompt_template, items } (live recordings
+// 2026-10-23/24, kimi-live.delegation.test.ts and kimi-live.swarm.test.ts).
+// kimi sends no _meta tool identity, so the title is the only identity signal.
 const KIMI_AGENT_OPEN_TITLE = "Agent";
 const KIMI_SWARM_OPEN_TITLE = "AgentSwarm";
 const KIMI_AGENT_LAUNCH_TITLE = /^Launching (\w+) agent: (.+)$/;
@@ -106,15 +106,19 @@ function classifyKimiAgentToolCall(
       },
     };
   }
+  const background =
+    readRawInputField(event.rawInput, "run_in_background") === true;
   return {
     item: {
       type: "delegation",
       childRef: event.toolCallId,
       label,
-      background: false,
+      background,
     },
     presentation: {
-      label: { pending: "Running subagent", completed: "Subagent finished" },
+      label: background
+        ? { pending: "Launching subagent", completed: "Launched subagent" }
+        : { pending: "Running subagent", completed: "Subagent finished" },
       icon: { glyph: "UserRound" },
       title: label,
       ...(detail === undefined ? {} : { detail }),
