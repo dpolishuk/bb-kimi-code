@@ -18,9 +18,25 @@
 //                  prompt in flight, and for FAKE_KIMI_NOTIFY_WINDOW_MS any
 //                  prompt is rejected with the same busy error Kimi returns
 //                  while an agent-started turn runs
+//   fs-write-merged
+//                  the prompt turn opens a native edit tool_call (kind "edit",
+//                  locations [FAKE_KIMI_FS_WRITE_PATH]) and then delegates the
+//                  write via an fs/write_text_file request for the same path —
+//                  the shape Kimi produces for an in-turn edit; the prompt
+//                  settles after the client answers the write
+//   fs-write-unmatched
+//                  the prompt answers with one chunk + end_turn, then
+//                  FAKE_KIMI_FS_WRITE_DELAY_MS later the fake sends
+//                  fs/write_text_file with no prompt in flight and no
+//                  preceding session/update — the autonomous write Kimi 2.7.3
+//                  produced for hidden background turns (bb thread
+//                  thr_n2k3j2q4y9: 41 thread-scoped acp/fs/write
+//                  provider/unhandled events)
 //
 // Every session/prompt appends one line to FAKE_KIMI_PROMPT_LOG (when set) so
-// tests can count how many prompts actually reached the agent.
+// tests can count how many prompts actually reached the agent. Every
+// fs/write_text_file response (result or error) appends one JSON line to
+// FAKE_KIMI_FS_WRITE_LOG (when set) so tests can assert the client's answer.
 import { appendFileSync } from "node:fs";
 
 const BUSY_ERROR = {
@@ -35,12 +51,19 @@ const promptLog = process.env.FAKE_KIMI_PROMPT_LOG;
 const notifyDelayMs = Number.parseInt(process.env.FAKE_KIMI_NOTIFY_DELAY_MS ?? "250", 10);
 const notifyWindowMs = Number.parseInt(process.env.FAKE_KIMI_NOTIFY_WINDOW_MS ?? "1500", 10);
 const notifyText = process.env.FAKE_KIMI_NOTIFY_TEXT ?? "Background task finished: 4";
+const fsWriteDelayMs = Number.parseInt(process.env.FAKE_KIMI_FS_WRITE_DELAY_MS ?? "250", 10);
+const fsWritePath = process.env.FAKE_KIMI_FS_WRITE_PATH ?? "";
+const fsWriteContent = process.env.FAKE_KIMI_FS_WRITE_CONTENT ?? "written by fake kimi\n";
+const fsWriteLog = process.env.FAKE_KIMI_FS_WRITE_LOG;
 const sessionId = "fake-kimi-session-1";
 
 let promptCount = 0;
 let buffer = "";
 let agentTurnBusyUntil = 0;
 let agentTurnScheduled = false;
+let fsWriteCounter = 0;
+const pendingFsWrites = new Map();
+let pendingPromptId;
 
 function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
@@ -78,6 +101,59 @@ function scheduleAgentTurn() {
   }, notifyDelayMs);
 }
 
+function sendFsWrite(path, content) {
+  fsWriteCounter += 1;
+  const id = `fs-write-${fsWriteCounter}`;
+  pendingFsWrites.set(id, path);
+  send({
+    jsonrpc: "2.0",
+    id,
+    method: "fs/write_text_file",
+    params: { sessionId, path, content },
+  });
+  return id;
+}
+
+function sendToolCallUpdate(update) {
+  send({
+    jsonrpc: "2.0",
+    method: "session/update",
+    params: { sessionId, update },
+  });
+}
+
+function handleFsWriteResponse(message) {
+  const id = String(message.id);
+  const path = pendingFsWrites.get(id);
+  if (path === undefined) {
+    return false;
+  }
+  pendingFsWrites.delete(id);
+  if (fsWriteLog) {
+    appendFileSync(
+      fsWriteLog,
+      `${JSON.stringify({
+        id,
+        path,
+        result: message.result ?? null,
+        error: message.error ?? null,
+      })}\n`,
+    );
+  }
+  if (mode === "fs-write-merged") {
+    const failed = message.error !== undefined && message.error !== null;
+    sendToolCallUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "edit-1",
+      status: failed ? "failed" : "completed",
+    });
+    sendChunk("ok from fake kimi");
+    send({ jsonrpc: "2.0", id: pendingPromptId, result: { stopReason: "end_turn" } });
+    pendingPromptId = undefined;
+  }
+  return true;
+}
+
 function handlePrompt(request) {
   recordPrompt();
   if (mode === "always-busy" || (mode === "busy-then-ok" && promptCount <= busyCount)) {
@@ -92,10 +168,29 @@ function handlePrompt(request) {
     send({ jsonrpc: "2.0", id: request.id, error: BUSY_ERROR });
     return;
   }
+  if (mode === "fs-write-merged") {
+    pendingPromptId = request.id;
+    sendToolCallUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "edit-1",
+      title: "Edit file",
+      kind: "edit",
+      status: "in_progress",
+      locations: [{ path: fsWritePath }],
+      rawInput: { path: fsWritePath },
+    });
+    sendFsWrite(fsWritePath, fsWriteContent);
+    return;
+  }
   sendChunk("ok from fake kimi");
   send({ jsonrpc: "2.0", id: request.id, result: { stopReason: "end_turn" } });
   if (mode === "agent-turn") {
     scheduleAgentTurn();
+  }
+  if (mode === "fs-write-unmatched") {
+    setTimeout(() => {
+      sendFsWrite(fsWritePath, fsWriteContent);
+    }, fsWriteDelayMs);
   }
 }
 
@@ -144,6 +239,10 @@ function handleLine(line) {
   }
   if (typeof message.method === "string" && message.id !== undefined && message.id !== null) {
     handleRequest(message);
+    return;
+  }
+  if (typeof message.method !== "string" && message.id !== undefined && message.id !== null) {
+    handleFsWriteResponse(message);
   }
   // Notifications (session/cancel, initialized, ...) need no reply: prompts in
   // every mode settle synchronously, so there is never an in-flight prompt to

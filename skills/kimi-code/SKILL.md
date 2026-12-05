@@ -58,3 +58,13 @@ with a typed rate-limit error naming the spent window and its reset time
 (check the usage windows on the provider card). The guard reads the same
 usage endpoint as the maintenance panel, fails open when the endpoint is
 unreachable or stale, and `BB_KIMI_QUOTA_GATE=0` turns it off.
+
+## File writes
+
+Kimi delegates file writes to bb over ACP `fs/write_text_file`. An in-turn
+edit shows as one native file change (the write merges into the edit tool
+call). A write with no open turn — a background subagent's edit — is wrapped
+by the plugin's fs-write shim in a synthesized edit tool call carrying the
+real path, so bb opens a bounded turn and shows the change with its real
+diff instead of dropping it to an unhandled provider event; a failed write
+shows as a failed file change. `BB_KIMI_FS_WRITE_SHIM=0` turns the shim off.

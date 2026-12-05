@@ -15,6 +15,8 @@
 // (a bare end_turn with no updates) are results, not errors, and are never
 // retried.
 
+import { routeKimiLaunchesThroughProgram } from "./launch-shim.js";
+
 type BridgeLike = {
   handleLine: (line: string) => void;
 };
@@ -115,98 +117,9 @@ child.on("close", (code, signal) => {
 });
 `;
 
-const SESSION_LAUNCH_METHODS = new Set([
-  "thread/start",
-  "thread/resume",
-  "thread/fork",
-  "turn/start",
-  "turn/steer",
-]);
-
-// Launch specs carrying these fields build the child argv outside `args`
-// (model/permission/reasoning CLI selection), so wrapping `command` would
-// reorder that argv. Kimi's spec uses none of them; skip defensively.
-const CLI_SELECTED_FIELDS = ["modelCli", "reasoningCli", "permissionCli"];
-
 export function routeKimiLaunchesThroughBusyShim<B extends BridgeLike>(
   bridge: B,
   options: BusyShimOptions = {},
 ): B {
-  if (options.enabled === false) {
-    return bridge;
-  }
-  return {
-    ...bridge,
-    handleLine(line: string) {
-      bridge.handleLine(rewriteSessionLaunchLine(line));
-    },
-  } as B;
-}
-
-function rewriteSessionLaunchLine(line: string): string {
-  if (!line.includes("acpLaunchSpec")) {
-    return line;
-  }
-  let message: unknown;
-  try {
-    message = JSON.parse(line);
-  } catch {
-    return line;
-  }
-  if (!isRecord(message) || typeof message.method !== "string") {
-    return line;
-  }
-  if (!SESSION_LAUNCH_METHODS.has(message.method)) {
-    return line;
-  }
-  if (!rewriteLaunchSpecs(message.params)) {
-    return line;
-  }
-  return JSON.stringify(message);
-}
-
-function rewriteLaunchSpecs(value: unknown): boolean {
-  if (Array.isArray(value)) {
-    let changed = false;
-    for (const entry of value) {
-      changed = rewriteLaunchSpecs(entry) || changed;
-    }
-    return changed;
-  }
-  if (!isRecord(value)) {
-    return false;
-  }
-  let changed = false;
-  for (const [key, entry] of Object.entries(value)) {
-    if (key === "acpLaunchSpec" && isRecord(entry)) {
-      changed = rewriteLaunchSpec(entry) || changed;
-      continue;
-    }
-    changed = rewriteLaunchSpecs(entry) || changed;
-  }
-  return changed;
-}
-
-function rewriteLaunchSpec(spec: Record<string, unknown>): boolean {
-  if (typeof spec.command !== "string" || spec.command === "") {
-    return false;
-  }
-  const args = spec.args;
-  if (!Array.isArray(args) || !args.every((arg) => typeof arg === "string")) {
-    return false;
-  }
-  if (CLI_SELECTED_FIELDS.some((field) => spec[field] !== undefined)) {
-    return false;
-  }
-  if (args[0] === "-e" && args[1] === KIMI_BUSY_SHIM_PROGRAM) {
-    return false;
-  }
-  const originalCommand = spec.command;
-  spec.command = process.execPath;
-  spec.args = ["-e", KIMI_BUSY_SHIM_PROGRAM, "--", originalCommand, ...args];
-  return true;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return routeKimiLaunchesThroughProgram(bridge, KIMI_BUSY_SHIM_PROGRAM, options);
 }

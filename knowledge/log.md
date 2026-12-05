@@ -2,6 +2,24 @@
 
 ## 2026-12-05
 
+* **Fix (br-xi4.4, file visibility)**: автономные `fs/write_text_file` без
+  открытого turn'а больше не тонут в thread-scoped `provider/unhandled` (41
+  событие в thr_n2k3j2q4y9). Живое доказательство на 2.9.0 до fix: in-turn edit
+  мержится в один fileChange, но запись фонового субагента приходит без
+  turn'а — 2.9.0 сам не чинит. Новый `src/fs-write-shim.ts` (self-contained
+  `node -e`, композиция `node -e <busy> -- node -e <fs-write> -- kimi acp`)
+  оборачивает turn-less запись в синтезированный edit tool_call с реальным
+  путём: SDK открывает bounded agent turn (quiet 5 с), мержит запись в native
+  fileChange штатным `mergeFsWriteIntoOpenToolCall` (без дубликата, реальный
+  diff), failed-запись закрывается failed fileChange. Общий роутинг launch
+  spec вынесен в `src/launch-shim.ts` (busy-shim без смены поведения). RED
+  через реальный translator+assembler (unmatched → provider/unhandled),
+  GREEN 3/3 на source и dist, 24 unit шима, live 2.9.0 source+dist,
+  conformance 16/16 на dist, replay fixture `recordings/autonomous-fs-write.ndjson`
+  + `fixtures-fs-write.test.ts` 4/4. `npm test` 130 passed (два baseline
+  scoped-OAuth из PR #15 не затронуты), typecheck/build чистые. Границы —
+  в [инциденте](incidents/2026-12-05-kimi-autonomous-fs-write-visibility.md).
+
 * **Verify (br-xi4.3)**: Kimi 2.9.0 подтверждённо чинит autonomous turns для bb —
   живой прогон пяти сценариев через реальный plugin bridge/assembler на
   изолированном бинаре 2.9.0 (sha256 сверен) против установленного 2.7.3.

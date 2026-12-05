@@ -31,6 +31,8 @@ okf_version: "0.2"
 
 # Инциденты
 
+* [Автономные fs/write без открытого turn'а терялись в provider/unhandled](incidents/2026-12-05-kimi-autonomous-fs-write-visibility.md) — SDK пишет файл, но не открывает agent turn для fs/write; fix v0.2.21: fs-write wire-шим оборачивает turn-less запись в синтезированный edit tool_call, SDK мержит её в native fileChange в bounded turn'е; live 2.9.0 + replay fixture.
+
 * [Kimi 2.9.0 стримит autonomous turns в bb; 2.7.3 — скрытые turn'ы и пустые успехи](incidents/2026-12-05-kimi-290-autonomous-turns-verified.md) — живая проверка #5447/#5586 через плагин: notification/Stop-hook/cron turn'ы приходят как одиночные нативные bb-turn'ы, промпт во время них busy-ретраится и отвечается ровно раз; на 2.7.3 те же сценарии дают фильтрацию и пустые успехи со скрытой очередью.
 
 * [Kimi busy-отказ (-32600 turn.agent_busy) убивал turn в bb мгновенно](incidents/2026-12-05-kimi-busy-turn-agent-busy.md) — SDK ретраит только `-32003 session_busy`; fix v0.2.21: wire-шим на launch spec переводит точную форму Kimi в session_busy, bounded wait/retry SDK сохраняет turn живым, ambiguous end_turn не переотправляется.

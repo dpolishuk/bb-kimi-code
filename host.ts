@@ -3,6 +3,7 @@ import { experimental_acpProviderBridge as acpProviderBridge, experimental_regis
 import { suppressHarnessAgentTitlesOnBridge } from "./src/agent-title-filter.js";
 import { routeKimiLaunchesThroughBusyShim } from "./src/busy-shim.js";
 import { kimiAcpDialect } from "./src/dialect.js";
+import { routeKimiLaunchesThroughFsWriteShim } from "./src/fs-write-shim.js";
 import { mapPlanPromptMode } from "./src/prompt-mode.js";
 import { gateQuotaExhaustedTurns } from "./src/quota-gate.js";
 
@@ -14,13 +15,27 @@ registerAcpDialect(kimiAcpDialect);
 // `/acp` in newer bb docs; if a future SDK merges the entrypoints, switch the
 // import back to `/acp` and re-run the live tests.
 //
-// The busy shim (innermost) routes the agent launch through a `node -e` wire
+// The busy shim routes the agent launch through a `node -e` wire
 // normalizer: kimi rejects a prompt on a busy session with -32600 +
 // data.code "turn.agent_busy", which the pinned SDK does not retry (it only
 // retries -32003 session_busy). The shim rewrites exactly that shape so the
 // SDK's bounded busy wait/retry keeps the turn open while autonomous or
 // background work finishes; ambiguous bare end_turn replies are never
 // resent. BB_KIMI_BUSY_SHIM=0 disables it (tests, recordings).
+//
+// The fs-write shim normalizes the other direction of the same wire: kimi
+// delegates file writes via fs/write_text_file, and an autonomous write (a
+// background subagent's edit) arrives with no open turn, which the pinned SDK
+// downgrades to thread-scoped provider/unhandled even though the file was
+// written. The shim wraps such a write in a synthesized edit tool_call
+// carrying the real path, so the SDK opens a bounded agent turn and merges
+// the write into a native fileChange through its own merge logic; failed
+// writes close as failed fileChanges. BB_KIMI_FS_WRITE_SHIM=0 disables it
+// (tests, recordings).
+//
+// The composed launch spec is `node -e <busy> -- node -e <fs-write> -- kimi
+// acp`: the agent's wire passes through the fs-write shim first, then the
+// busy shim, before the SDK.
 //
 // The quota gate checks turn/start against Kimi's usage windows: kimi's
 // acp-server answers a quota-exhausted (429) prompt with a bare end_turn and
@@ -34,9 +49,12 @@ registerAcpDialect(kimiAcpDialect);
 export const experimental_providerBridge = suppressHarnessAgentTitlesOnBridge(
   gateQuotaExhaustedTurns(
     mapPlanPromptMode(
-      routeKimiLaunchesThroughBusyShim(acpProviderBridge, {
-        enabled: process.env.BB_KIMI_BUSY_SHIM !== "0",
-      }),
+      routeKimiLaunchesThroughFsWriteShim(
+        routeKimiLaunchesThroughBusyShim(acpProviderBridge, {
+          enabled: process.env.BB_KIMI_BUSY_SHIM !== "0",
+        }),
+        { enabled: process.env.BB_KIMI_FS_WRITE_SHIM !== "0" },
+      ),
     ),
     { enabled: process.env.BB_KIMI_QUOTA_GATE !== "0" },
   ),
