@@ -6,12 +6,18 @@ status: verified
 created: 2026-12-05
 verified:
   by: kimi-code
-  at: "2026-12-05T23:19:00Z"
+  at: "2026-12-06T05:12:30Z"
 stale_after: "2027-03-05"
 sources:
   - id: plugin-install
     resource: bb plugin source kimi-code (git branch install)
     title: Установленный плагин kimi-code@0.2.21 из git-ветки, резолв commit e511b92e374a
+  - id: release-channel
+    resource: git tag v0.2.21 + bb plugin source kimi-code --json
+    title: Публикация 2026-12-06 — tag/merge 9ccf50580e15; установленный range ^0.2.0 резолвит v0.2.21
+  - id: release-smoke
+    resource: bb thread log thr_fy285cxpmi
+    title: Real-bb turn на release-tag установке — KIMI-0.2.21-RELEASE-OK
   - id: host-rollout
     resource: bb updates status + official install script --version 2.9.0
     title: Kimi Code 2.9.0 на обоих подключённых хостах (mycaller.xyz, Dmitry's Mac mini)
@@ -214,14 +220,37 @@ SIGKILL в idle и mid-conversation — shim выходит); у сирот stdi
   `fixtures-progress.test.ts` — зелёные в `npm test`.
 - Реальный bb: сценарии 1–5 выше на установленном артефакте.
 
+## Публикация release tag (2026-12-06)
+
+PR #17 влит merge-коммитом `9ccf50580e158192d04a41df7c4061f1aa184212`.
+Merged `main` совпал по дереву с reviewed `ba0611a`; повторные gates на merge:
+166 passed / 24 live-gated skipped, typecheck и build зелёные. Создан и запушен
+immutable tag `v0.2.21` на `9ccf505`. Каталог с `range: ^0.2.0` подхватывает
+его без правки `marketplace.json`.
+
+Установка bb переведена с feature-ветки на
+`git:https://github.com/dpolishuk/bb-kimi-code.git@^0.2.0`; `bb plugin source`
+подтверждает `resolvedTag: v0.2.21`, commit `9ccf50580e15`, plugin 0.2.21
+running и `outcome: current`. Release smoke в настоящем bb
+(`thr_fy285cxpmi`) завершился ответом `KIMI-0.2.21-RELEASE-OK`; smoke-тред
+заархивирован.
+
+Оба connected host'а сообщают Kimi CLI 2.9.0, provider `available: true` и
+одинаковый каталог из 6 моделей с low/medium/high/max thinking. Usage на
+mycaller.xyz `ok`; на Dmitry's Mac mini обычный и `--refresh` запросы возвращают
+`expired`. Это оставшаяся host-local authentication задача (`kimi login` на Mac
+mini), а не скрытый зелёный статус; credentials в rollout не изменялись.
+Disconnected Mac-хосты оставались offline.
+
 ## Границы
 
 - Исторические события (`thr_n2k3j2q4y9` и др.) не переписывались; фиксы
   действуют на новые turn'ы.
 - Два disconnected Mac-хоста не обновлялись (offline) — при появлении
   потребуется тот же pinned upgrade.
-- Установка отслеживает git-ветку до merge + tag v0.2.21; затем — обратно на
-  semver-канал маркетплейса.
+- С 2026-12-06 установка отслеживает semver range `^0.2.0` и резолвит
+  immutable `v0.2.21` на merge `9ccf505`; feature-ветка больше не является
+  release-каналом. Историческая branch-установка описана выше как этап rollout.
 - Cron-steer: промпт во время cron-turn'а отклоняется и видимо падает после
   bounded retry (см. раздел выше) — steer'ить лучше между cron-turn'ами;
   quiet-window может делить один длинный engine-turn на несколько bounded

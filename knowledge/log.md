@@ -1,5 +1,22 @@
 # Directory Update Log
 
+## 2026-12-06
+
+* **Release v0.2.21 опубликован и переведён на semver-канал**: PR #17 влит в
+  `main` merge `9ccf505`; merged tree совпал с reviewed `ba0611a` и прошёл
+  166 unit tests / 24 live-gated skipped, typecheck и `bb plugin build`.
+  Immutable tag `v0.2.21` запушен на `9ccf505`; catalog range `^0.2.0`
+  редактировать не потребовалось. Установка переключена с feature-ветки на
+  `git:https://github.com/dpolishuk/bb-kimi-code.git@^0.2.0`; `bb plugin
+  source` резолвит `v0.2.21 (9ccf50580e15)`, plugin 0.2.21 running,
+  `bb plugin outdated` — current. Real-bb release smoke
+  `thr_fy285cxpmi` вернул `KIMI-0.2.21-RELEASE-OK` (тред заархивирован).
+  На обоих connected hosts Kimi CLI 2.9.0, provider available и все 6 моделей
+  доступны. Usage на mycaller.xyz `ok`; на Dmitry's Mac mini свежий
+  `--refresh` остаётся `expired` — требуется host-local `kimi login`,
+  credentials не изменялись. Offline-хосты не трогали. Nonblocking
+  presentation-race остаётся отдельным `br-4r3`.
+
 ## 2026-12-05
 
 * **Cleanup (br-xi4.11, финал merge record + deferral неблокирующей гонки)**:
