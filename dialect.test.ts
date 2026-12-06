@@ -1,8 +1,61 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import { experimental_createDeltaAssembler as createDeltaAssembler } from "@get-bb/plugin-sdk/provider-bridge/testing";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { writeFakeKimi } from "./fixtures/fake-kimi-bin.js";
 import { kimiAcpDialect } from "./src/dialect.js";
 
+// The maintenance hooks resolve Kimi runtime auth through a spawned
+// `kimi provider list --json` and read credentials under the user's home.
+// These tests stay hermetic: HOME points at a temp dir with synthetic
+// credentials, and the first `kimi` on PATH is a fake that answers provider
+// discovery, so neither real credentials nor the real CLI is ever touched.
 describe("the kimi ACP dialect maintenance hooks", () => {
+  let fakeHome = "";
+  let binDir = "";
+
+  beforeEach(() => {
+    fakeHome = mkdtempSync(join(tmpdir(), "kimi-dialect-home-"));
+    binDir = mkdtempSync(join(tmpdir(), "kimi-dialect-bin-"));
+    vi.stubEnv("HOME", fakeHome);
+    vi.stubEnv("PATH", binDir);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    rmSync(fakeHome, { recursive: true, force: true });
+    rmSync(binDir, { recursive: true, force: true });
+  });
+
+  function fakeProviderDiscovery(oauthKey: string, baseUrl: string): void {
+    writeFakeKimi(
+      binDir,
+      `process.stdout.write(${JSON.stringify(
+        JSON.stringify({
+          providers: {
+            "managed:kimi-code": { baseUrl, oauth: { storage: "file", key: oauthKey } },
+          },
+        }),
+      )});\n`,
+    );
+  }
+
+  function writeTempCredential(name: string, contents: unknown): void {
+    const credentialDir = join(fakeHome, ".kimi-code", "credentials");
+    mkdirSync(credentialDir, { recursive: true });
+    writeFileSync(join(credentialDir, name), JSON.stringify(contents));
+  }
+
+  // Usage-mapping tests inject runtime auth directly: discovery is irrelevant
+  // to what they verify and must never spawn a process.
+  const TEST_RUNTIME_AUTH = {
+    credentialPath: "unused-by-test",
+    usageUrl: "https://usage-double.test/usages",
+  };
+
   it("installs kimi through the official install script", () => {
     const plan = kimiAcpDialect.maintenance?.installer();
     expect(plan?.displayCommand).toContain("code.kimi.com/kimi-code/install");
@@ -71,17 +124,28 @@ describe("the kimi ACP dialect maintenance hooks", () => {
     // Verified 2026-10-20: credentials/kimi-code.json is a bare OAuth token
     // set; the access token JWT claims are client_id, device_id, exp, iat,
     // iss, jti, nbf, scope, sub, token_id, type, user_id — no email.
+    fakeProviderDiscovery("oauth/kimi-code", "https://api.kimi.com/coding/v1");
+    writeTempCredential("kimi-code.json", {
+      access_token: "token",
+      refresh_token: "refresh",
+      expires_at: Math.floor(Date.now() / 1000) + 3600,
+    });
     await expect(kimiAcpDialect.maintenance?.readAccount()).resolves.toEqual({
       email: null,
     });
   });
 
   it("declares usage through the OAuth endpoint", async () => {
-    const { vi } = await import("vitest");
-    vi.stubGlobal(
-      "fetch",
-      async () => new Response(JSON.stringify({ usages: {} }), { status: 200 }),
+    fakeProviderDiscovery(
+      "oauth/kimi-code-env-dialect",
+      "https://usage-double.test/coding/v1",
     );
+    writeTempCredential("kimi-code-env-dialect.json", { access_token: "token" });
+    let fetchedUrl: string | undefined;
+    vi.stubGlobal("fetch", async (url: unknown) => {
+      fetchedUrl = String(url);
+      return new Response(JSON.stringify({ usages: {} }), { status: 200 });
+    });
     try {
       await expect(kimiAcpDialect.maintenance?.readUsage()).resolves.toEqual({
         supported: true,
@@ -92,6 +156,7 @@ describe("the kimi ACP dialect maintenance hooks", () => {
           windows: [],
         },
       });
+      expect(fetchedUrl).toBe("https://usage-double.test/coding/v1/usages");
     } finally {
       vi.unstubAllGlobals();
     }
@@ -105,6 +170,7 @@ describe("the kimi ACP dialect maintenance hooks", () => {
     const { readKimiUsage } = await import("./src/kimi-usage.js");
     const result = await readKimiUsage({
       credentials: JSON.stringify({ access_token: "token" }),
+      runtimeAuth: TEST_RUNTIME_AUTH,
       fetchImpl: async () =>
         new Response(
           JSON.stringify({
@@ -141,7 +207,10 @@ describe("the kimi ACP dialect maintenance hooks", () => {
 
   it("reports unauthenticated when there is no usable token", async () => {
     const { readKimiUsage } = await import("./src/kimi-usage.js");
-    const result = await readKimiUsage({ credentials: "{}" });
+    const result = await readKimiUsage({
+      credentials: "{}",
+      runtimeAuth: TEST_RUNTIME_AUTH,
+    });
     expect(result).toEqual({ supported: true, usage: { status: "unauthenticated" } });
   });
 
@@ -150,11 +219,13 @@ describe("the kimi ACP dialect maintenance hooks", () => {
     const credentials = JSON.stringify({ access_token: "token" });
     const unauthorized = await readKimiUsage({
       credentials,
+      runtimeAuth: TEST_RUNTIME_AUTH,
       fetchImpl: async () => new Response("nope", { status: 401 }),
     });
     expect(unauthorized).toEqual({ supported: true, usage: { status: "expired" } });
     const failure = await readKimiUsage({
       credentials,
+      runtimeAuth: TEST_RUNTIME_AUTH,
       fetchImpl: async () => new Response("nope", { status: 500 }),
     });
     expect((failure as { usage: { status: string } }).usage.status).toBe("error");
@@ -164,6 +235,7 @@ describe("the kimi ACP dialect maintenance hooks", () => {
     const { readKimiUsage } = await import("./src/kimi-usage.js");
     const result = await readKimiUsage({
       credentials: JSON.stringify({ access_token: "token" }),
+      runtimeAuth: TEST_RUNTIME_AUTH,
       fetchImpl: async () => {
         throw new Error("offline");
       },
@@ -344,6 +416,155 @@ describe("the kimi ACP dialect subagent classification", () => {
       background: false,
     });
     expect(classified?.presentation.detail).toBe("coder");
+  });
+
+  it("keeps background Agent launches background through the real delta assembler", () => {
+    const event = {
+      sessionUpdate: "tool_call" as const,
+      toolCallId: "0:tool_background",
+      title: "Launching explore agent: Inspect current status",
+      kind: "other" as const,
+      status: "pending" as const,
+      rawInput: {
+        description: "Inspect current status",
+        prompt: "Inspect the current runtime status",
+        subagent_type: "explore",
+        run_in_background: true,
+      },
+    };
+    const opened = kimiAcpDialect.classifyToolCall?.(event);
+    const closed = kimiAcpDialect.classifyToolCall?.({
+      ...event,
+      sessionUpdate: "tool_call_update",
+      status: "completed",
+    });
+    if (!opened || !closed) throw new Error("Expected Agent classifications");
+
+    const threadId = "thr_background";
+    const assembler = createDeltaAssembler({ providerId: "kimi-code" });
+    assembler.assemble({ threadId, deltas: [{ kind: "turn.open" }] });
+    const started = assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.open",
+        key: { providerItemId: event.toolCallId },
+        item: opened.item,
+        presentation: opened.presentation,
+      }],
+    });
+    const completed = assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.close",
+        key: { providerItemId: event.toolCallId },
+        status: "completed",
+        item: closed.item,
+        presentation: closed.presentation,
+      }],
+    });
+
+    expect(started).toContainEqual(expect.objectContaining({
+      type: "item/started",
+      item: expect.objectContaining({
+        type: "delegation",
+        background: true,
+        presentation: expect.objectContaining({
+          label: { pending: "Launching subagent", completed: "Launched subagent" },
+        }),
+      }),
+    }));
+    expect(completed).toContainEqual(expect.objectContaining({
+      type: "item/delegation/completed",
+      scope: { kind: "thread" },
+      item: expect.objectContaining({ background: true, status: "completed" }),
+    }));
+    expect(kimiAcpDialect.classifyToolCall?.({
+      ...event,
+      rawInput: { ...event.rawInput, run_in_background: false },
+    })?.item).toMatchObject({ background: false });
+  });
+
+  it("keeps real background Agent launches background through the real delta assembler", () => {
+    // Live wire shape captured 2026-12-05 on kimi 2.9.0 (identical prefix
+    // logic in the 2.7.3 binary): the Agent call opens with title "Agent" and
+    // no input, then the in_progress update carries title "Launching
+    // background <type> agent: <description>" and rawInput with
+    // run_in_background: true. The "background" infix in the launch title is
+    // what the earlier fix missed: real background launches never matched the
+    // foreground-only launch-title pattern.
+    const opened = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call",
+      toolCallId: "0:tool_background_wire",
+      title: "Agent",
+      kind: "other",
+      status: "pending",
+    });
+    const launched = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:tool_background_wire",
+      title: "Launching background coder agent: Compute 2+2",
+      kind: "other",
+      status: "in_progress",
+      rawInput: {
+        prompt: "Compute 2+2 and reply with just the number",
+        description: "Compute 2+2",
+        run_in_background: true,
+      },
+    });
+    const closed = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:tool_background_wire",
+      title: "Launching background coder agent: Compute 2+2",
+      kind: "other",
+      status: "completed",
+      rawInput: {
+        prompt: "Compute 2+2 and reply with just the number",
+        description: "Compute 2+2",
+        run_in_background: true,
+      },
+    });
+    if (!opened || !launched || !closed) {
+      throw new Error("Expected Agent classifications");
+    }
+    expect(opened.item).toMatchObject({ type: "delegation", background: false });
+    expect(launched.item).toEqual({
+      type: "delegation",
+      childRef: "0:tool_background_wire",
+      label: "Compute 2+2",
+      background: true,
+    });
+    expect(launched.presentation).toMatchObject({
+      label: { pending: "Launching subagent", completed: "Launched subagent" },
+      detail: "coder",
+    });
+
+    const threadId = "thr_background_wire";
+    const assembler = createDeltaAssembler({ providerId: "kimi-code" });
+    assembler.assemble({ threadId, deltas: [{ kind: "turn.open" }] });
+    assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.open",
+        key: { providerItemId: "0:tool_background_wire" },
+        item: opened.item,
+        presentation: opened.presentation,
+      }],
+    });
+    const completed = assembler.assemble({
+      threadId,
+      deltas: [{
+        kind: "item.close",
+        key: { providerItemId: "0:tool_background_wire" },
+        status: "completed",
+        item: closed.item,
+        presentation: closed.presentation,
+      }],
+    });
+    expect(completed).toContainEqual(expect.objectContaining({
+      type: "item/delegation/completed",
+      scope: { kind: "thread" },
+      item: expect.objectContaining({ background: true, status: "completed" }),
+    }));
   });
 
   it("leaves non-Agent tools to the generic classifier", () => {

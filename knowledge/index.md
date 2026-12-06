@@ -8,11 +8,12 @@ okf_version: "0.2"
 
 # Состояние проекта
 
-* [Состояние репозитория bb-kimi-code](project-state.md) — что реально лежит в репозитории: provider plugin `bb-plugin-kimi-code` v0.1.0, статус проверок, открытые вопросы.
+* [Состояние репозитория bb-kimi-code](project-state.md) — что реально лежит в репозитории: provider plugin `bb-plugin-kimi-code` v0.2.21, статус проверок, открытые вопросы.
 
 # Решения
 
 * [ACP вместо собственного bridge](decisions/acp-over-custom-bridge.md) — Kimi Code подключается через готовый ACP-кит bb; основания из живого handshake `kimi acp`.
+* [Внутренний spawn CLI в wire-шиме — исключение из portable-process правила](decisions/wire-shim-inner-spawn.md) — self-contained `node -e` нормализатор не может импортировать SDK; raw spawn с сохранёнными гарантиями (внешний запуск через portable-машинерию SDK, статичный argv без shell, явные сигналы/EOF, без секретов).
 * [Upstream PR-план: расширение Kimi Code](roadmap/2026-10-24-kimi-code-upstream-prs.md) — семь аккуратных PR в MoonshotAI/kimi-code (typed occupancy, usage --json, plan-шаги, swarm-прогресс, secondary model, video, fork handoff) с файлами, размерами и порядком; карта исходников acp-server/agent-core-v2.
 
 # Архитектура
@@ -30,6 +31,20 @@ okf_version: "0.2"
 * [Проверка изменений плагина](runbooks/verify-plugin-change.md) — как проверять изменения: TDD-цикл, conformance kit, record/replay, команды `bb plugin`.
 
 # Инциденты
+
+* [Rollout v0.2.21 — reliability-фиксы проверены в реальном bb на Kimi 2.9.0](incidents/2026-12-05-kimi-rollout-real-bb-verification.md) — установка из git-ветки на оба хоста (2.9.0, reversible), real-bb сценарии (live output, background/file, no-turn write, retry, failed turn) зелёные; найден и исправлен background launch-title дефект; cron-steer отклоняется `-32600 turn.agent_busy` и видимо падает failed за секунды (первичный «hold» нарратив опровергнут в br-xi4.9, br-nut закрыт).
+
+* [Kimi 2.9.0 failed turns / retry progress / live command output в bb](incidents/2026-12-05-kimi-turn-progress-and-failures.md) — #5357/#5417 работают через существующий SDK-путь (typed provider/error + failed turn; retry-статус текстом до ответа), #5525 потребовал live-output wire-шим (status-less tool_call_update → in_progress); live 2.9.0 source+dist против локального model double, replay fixture; quota gate сохранён (typed ошибки без recovery hints).
+
+* [Автономные fs/write без открытого turn'а терялись в provider/unhandled](incidents/2026-12-05-kimi-autonomous-fs-write-visibility.md) — SDK пишет файл, но не открывает agent turn для fs/write; fix v0.2.21: fs-write wire-шим оборачивает turn-less запись в синтезированный edit tool_call, SDK мержит её в native fileChange в bounded turn'е; live 2.9.0 + replay fixture.
+
+* [Kimi 2.9.0 стримит autonomous turns в bb; 2.7.3 — скрытые turn'ы и пустые успехи](incidents/2026-12-05-kimi-290-autonomous-turns-verified.md) — живая проверка #5447/#5586 через плагин: notification/Stop-hook/cron turn'ы приходят как одиночные нативные bb-turn'ы, промпт во время них busy-ретраится и отвечается ровно раз; на 2.7.3 те же сценарии дают фильтрацию и пустые успехи со скрытой очередью.
+
+* [Kimi busy-отказ (-32600 turn.agent_busy) убивал turn в bb мгновенно](incidents/2026-12-05-kimi-busy-turn-agent-busy.md) — SDK ретраит только `-32003 session_busy`; fix v0.2.21: wire-шим на launch spec переводит точную форму Kimi в session_busy, bounded wait/retry SDK сохраняет turn живым, ambiguous end_turn не переотправляется.
+
+* [Kimi background Agent запуски теряют background-семантику](incidents/2026-12-05-kimi-background-agent-status.md) — dialect игнорировал `run_in_background`; fix сохраняет флаг и thread-scoped delegation completion, не смешивая его с отдельным Kimi autonomous-turn дефектом.
+
+* [Scoped Kimi OAuth ломают health и usage](incidents/2026-11-28-kimi-scoped-oauth-usage.md) — Kimi environment-scoped credential filename против legacy hardcoded path; shared resolver читает managed `oauth.key` и configured base URL, health/usage live GREEN.
 
 * [Kimi ACP fallback-тайтлы подхватывают system instructions bb](incidents/2026-11-24-kimi-acp-harness-titles.md) — Kimi режет prefix объединённого ACP prompt в replaceable title; outermost bridge-фильтр подавляет только harness-derived agent titles, оставляя bb title/fallback и genuine Kimi titles.
 
