@@ -2,6 +2,32 @@
 
 ## 2026-12-05
 
+* **Cleanup (br-xi4.11, финал merge record + deferral неблокирующей гонки)**:
+  документационная уборка после dual final gate, без смены production
+  behavior. `docs/architecture.md`: канонический conformance count 16→17
+  (пересчёт br-xi4.9 на том же SDK 0.6.138). Инцидент autonomous-fs-write:
+  историческая запись 16/16 аннотирована пересчётом в фактические 17/17;
+  ограничение concurrent same-path заострено — гонка может дать лишний пустой
+  fileChange и, в зависимости от чередования завершений (completion
+  interleaving), standalone duplicate content-событие; добавлена ссылка на
+  follow-up br-4r3. `knowledge/index.md`: project-state summary обновлён со
+  stale v0.1.0 на актуальный plugin v0.2.21. PR #17 body: unit verification
+  обновлено до 166 passed / 24 live-gated skipped, final/installed commit,
+  br-4r3 упомянут как nonblocking follow-up. Ответ на Codex P2
+  discussion_r4814106814 (`src/wire-shim.ts:269`): гонка подтверждена как
+  узкая presentation-only; thread resolved.
+
+  Deferral br-4r3 (P2, nonblocking): два overlapping turn-less
+  `fs/write_text_file` для одного пути порождают отдельные синтезированные
+  `bb-fswrite` call'ы; SDK unique-path merge может эмитить standalone write
+  плюс пустой синтезированный fileChange. Доказательства, что гонка —
+  presentation-only: файлы реально записаны и корректны, turn'ы сбалансированы
+  (bounded), нет `provider/unhandled` и нет зависшего turn'а; узкое
+  precondition — только concurrent same-path без открытого turn'а до первого
+  ответа. Уже bounded/задокументировано в br-xi4; fix (serialize same-path
+  synthesized writes / `pendingWrites` в `nativeEditCallWouldMerge`) отложен
+  в br-4r3 как post-epic polish, не acceptance failure br-xi4.
+
 * **Remediation (br-xi4.10, финальные находки ревью PR #17)**: закрыты три
   поздние находки CodeRabbit. (1) `wire-shim.test.ts`: каждый spawn'нутый
   шим трекается (`trackShim` в `startShim` и в двух прямых spawn-тестах),

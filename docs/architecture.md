@@ -106,7 +106,7 @@ signed in (`kimi login`).
 | Layer | Files | Runs |
 |---|---|---|
 | Unit / contract | `server.test.ts`, `dialect.test.ts`, `host.test.ts`, `public-sdk-only.test.ts` | always (`npm test`) |
-| Live: protocol conformance | `kimi-live.conformance.test.ts` (16 canonical checks) | `BB_KIMI_LIVE=1` |
+| Live: protocol conformance | `kimi-live.conformance.test.ts` (17 canonical checks) | `BB_KIMI_LIVE=1` |
 | Live: session state | `kimi-live.session-state.test.ts` (commands + mode options) | `BB_KIMI_LIVE=1` |
 | Live: maintenance | `kimi-live.maintenance.test.ts` (health, install plan, usage) | `BB_KIMI_LIVE=1` |
 | Live: tool pipeline | `kimi-live.tools.test.ts` (real file-writing turn) | `BB_KIMI_LIVE=1` |

@@ -8,7 +8,7 @@ okf_version: "0.2"
 
 # Состояние проекта
 
-* [Состояние репозитория bb-kimi-code](project-state.md) — что реально лежит в репозитории: provider plugin `bb-plugin-kimi-code` v0.1.0, статус проверок, открытые вопросы.
+* [Состояние репозитория bb-kimi-code](project-state.md) — что реально лежит в репозитории: provider plugin `bb-plugin-kimi-code` v0.2.21, статус проверок, открытые вопросы.
 
 # Решения
 

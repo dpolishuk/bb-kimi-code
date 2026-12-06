@@ -117,14 +117,24 @@ session/load не трекается — как SDK), и для fs/write без 
   redacted) + `fixtures-fs-write.test.ts` — 4/4 через настоящий ассемблер.
 - `npm test` 130 passed (два baseline-падения scoped-OAuth из PR #15 не
   затронуты), `tsc --noEmit` чист, `bb plugin build` чист, conformance 16/16
-  на 2.9.0/`dist/host.js` через оба шима.
+  на 2.9.0/`dist/host.js` через оба шима. *(Пересчитано в br-xi4.9: фактически
+  17/17 канонических правил на том же SDK 0.6.138 — записанное «16/16» было
+  ошибкой подсчёта; см. `knowledge/log.md`.)*
 
 ## Границы
 
 - Запись до первого prompt'а сессии (`awaitingFirstPrompt`) отбрасывается
   guard'ом SDK — остаётся provider/unhandled (как до fix; регрессии нет).
 - Конкурентные записи в один путь без открытого turn'а до первого ответа могут
-  дать лишний пустой fileChange (редко: агенты ждут ответ на каждую запись).
+  дать лишний пустой fileChange и — в зависимости от чередования завершений
+  (completion interleaving) — отдельное standalone duplicate content-событие.
+  Это ограниченная presentation-гонка (файлы и turn'ы корректны): два
+  overlapping turn-less `fs/write_text_file` для одного пути порождают
+  отдельные синтезированные `bb-fswrite` call'ы, и SDK unique-path merge может
+  эмитить standalone write плюс пустой синтезированный fileChange. Узкое
+  условие: только concurrent same-path без turn'а до первого ответа (редко:
+  агенты ждут ответ на каждую запись). Follow-up — br-4r3 (serialize
+  same-path synthesized writes).
 - Запись в busy-retry окне атрибутируется retry'ящемуся prompt-turn'у; фоновая
   запись во время чужого prompt-turn'а — тому turn'у (семантика currentTurnId
   SDK, вне scope).
