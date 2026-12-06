@@ -85,15 +85,20 @@ Provider Usage federation (`provider-usage.v1`) не меняется.
   игнорирующий SIGTERM, вешал discovery навсегда (RED-проба: тест упал по
   15-секундному таймауту). Теперь promise отклоняется ровно в дедлайн
   (default 5 s), SIGKILL следует через короткий grace period (default
-  250 ms, тот же путь и на output-cap 1 MiB), поздний `close(0)` с валидным
-  payload игнорируется, listener'ы и таймеры освобождаются.
+  250 ms, тот же путь и на output-cap 1 000 000 UTF-16 code units — проверка
+  `output.length` идёт до добавления каждого chunk, поэтому последний chunk
+  может превысить лимит), поздний `close(0)` с валидным payload
+  игнорируется, listener'ы и таймеры освобождаются.
 - **Spawn на каждый вызов.** Каждый turn/start (quota gate), provider/usage
   и provider/health запускал `kimi provider list --json` заново. Теперь
   `createKimiRuntimeAuthResolver` кэширует сырой payload discovery на TTL
   5 минут: конкурентные вызовы делят один in-flight процесс, смена
   `PATH`/`HOME`/`KIMI_CODE_HOME` инвалидирует немедленно (fingerprint),
   неудачный discovery не кэшируется (следующий вызов повторяет попытку, как
-  до кэша). Кэшируется только provider discovery — результаты usage API по-
+  до кэша); неудачным считается и выход с кодом 0, но невалидным JSON —
+  payload парсится внутри кэшированного promise, поэтому parse-ошибка
+  отклоняет его и вытесняет именно эту запись (br-xi4.10). Кэшируется только
+  provider discovery — результаты usage API по-
   прежнему запрашиваются на каждый вызов. Per-call seam `readProviderList`
   (исходный контракт PR #15) обходит кэш полностью.
 

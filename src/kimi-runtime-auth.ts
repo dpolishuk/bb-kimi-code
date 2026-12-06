@@ -60,7 +60,16 @@ export function createKimiRuntimeAuthResolver(
     ) {
       return cache.promise;
     }
-    const promise = readKimiProviderList({ timeoutMs, killEscalationMs });
+    const promise = readKimiProviderList({ timeoutMs, killEscalationMs }).then(
+      (raw) => {
+        // A zero exit with malformed JSON is a failed discovery, not a
+        // cacheable payload: parsing here rejects the shared promise, so the
+        // eviction below drops the entry and the next call respawns instead
+        // of serving the broken string for the rest of the TTL.
+        JSON.parse(raw);
+        return raw;
+      },
+    );
     const entry = { fingerprint, expiresAtMs: now + cacheTtlMs, promise };
     cache = entry;
     promise.catch(() => {

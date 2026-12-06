@@ -97,6 +97,53 @@ interface ShimRun {
   exit: Promise<{ code: number | null; signal: string | null }>;
 }
 
+// Every spawned shim is tracked so a test that throws or times out before
+// finish() cannot leak the shim and its fake agent: the afterEach below
+// terminates and awaits whatever is still running.
+const activeShims = new Set<ChildProcessWithoutNullStreams>();
+
+function trackShim(shim: ChildProcessWithoutNullStreams): void {
+  activeShims.add(shim);
+  shim.once("close", () => {
+    activeShims.delete(shim);
+  });
+}
+
+// SIGTERM first (the shim forwards it to the child); a shim that has not
+// closed after a short grace period is SIGKILLed, so cleanup itself can
+// never hang. Resolves on "close" (or immediately if the process is already
+// gone) so the reaped process leaves no zombie behind.
+function reapShim(shim: ChildProcessWithoutNullStreams): Promise<void> {
+  return new Promise<void>((resolveReap) => {
+    if (shim.exitCode !== null || shim.signalCode !== null) {
+      resolveReap();
+      return;
+    }
+    const escalation = setTimeout(() => {
+      if (shim.exitCode === null && shim.signalCode === null) {
+        shim.kill("SIGKILL");
+      }
+    }, 1_000);
+    shim.once("close", () => {
+      clearTimeout(escalation);
+      resolveReap();
+    });
+    shim.kill("SIGTERM");
+    // The process may have exited between the check above and the listener
+    // registration, in which case "close" already fired and never will again.
+    if (shim.exitCode !== null || shim.signalCode !== null) {
+      clearTimeout(escalation);
+      resolveReap();
+    }
+  });
+}
+
+afterEach(async () => {
+  const leaked = [...activeShims];
+  activeShims.clear();
+  await Promise.all(leaked.map(reapShim));
+});
+
 function startShim(childProgram: string, flags?: string): ShimRun {
   const shim = spawn(
     process.execPath,
@@ -111,6 +158,7 @@ function startShim(childProgram: string, flags?: string): ShimRun {
     ],
     { stdio: ["pipe", "pipe", "pipe"] },
   );
+  trackShim(shim);
   const stdoutChunks: string[] = [];
   const stderrChunks: string[] = [];
   shim.stdout.setEncoding("utf8");
@@ -722,6 +770,7 @@ process.stdin.on("end", () => process.exit(0));
     const shim = spawn(process.execPath, ["-e", KIMI_WIRE_SHIM_PROGRAM, "--"], {
       stdio: ["pipe", "pipe", "pipe"],
     });
+    trackShim(shim);
     const stderrChunks: string[] = [];
     shim.stderr.setEncoding("utf8");
     shim.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));
@@ -738,6 +787,7 @@ process.stdin.on("end", () => process.exit(0));
       ["-e", KIMI_WIRE_SHIM_PROGRAM, "--", "definitely-not-a-real-binary-bb-kimi"],
       { stdio: ["pipe", "pipe", "pipe"] },
     );
+    trackShim(shim);
     const stderrChunks: string[] = [];
     shim.stderr.setEncoding("utf8");
     shim.stderr.on("data", (chunk: string) => stderrChunks.push(chunk));

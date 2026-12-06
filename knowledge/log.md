@@ -2,6 +2,30 @@
 
 ## 2026-12-05
 
+* **Remediation (br-xi4.10, финальные находки ревью PR #17)**: закрыты три
+  поздние находки CodeRabbit. (1) `wire-shim.test.ts`: каждый spawn'нутый
+  шим трекается (`trackShim` в `startShim` и в двух прямых spawn-тестах),
+  top-level `afterEach` терминирует и дожидается оставшихся (SIGTERM →
+  grace 1 s → SIGKILL, resolve по `close`), поэтому упавший или
+  затаймаутивший тест больше не оставляет шим и fake-агента жить;
+  close-based ассерты и readiness-handshake'и сохранены. Failure-mutation
+  проверка (временные PROBE-тесты, не закоммичены): принудительное падение
+  сразу после spawn — с фиксом /proc-скан не находит ни шима, ни агента
+  (5/5 прогонов), с заглушенным трекингом находит ровно оба процесса.
+  (2) `kimi-runtime-auth`: кэш discovery больше не удерживает malformed
+  JSON — payload парсится внутри кэшированного promise, parse-ошибка
+  отклоняет его и вытесняет именно эту запись (guard `cache === entry`),
+  in-flight sharing для валидных результатов, TTL/fingerprint-инвалидация
+  и failure-семантика неизменны; RED-тест (zero-exit с невалидным JSON →
+  после «починки» CLI следующий вызов respawn'ит discovery: counter «xx»,
+  scoped-результат) падал на старом коде ровно на reuse из кэша;
+  timeout/SIGKILL-путь не тронут (18/18 runtime-auth). (3) Аддендум
+  scoped-OAuth инцидента: output-cap описан как 1 000 000 UTF-16 code units
+  с проверкой `output.length` до добавления каждого chunk, поэтому
+  последний chunk может превысить лимит — соответствует коду и тестам.
+  Верификация: `npm test` 166 passed / 24 skipped (live-gated) на обычном
+  и на пустом HOME, typecheck и `bb plugin build` чистые, live maintenance
+  на Kimi 2.9.0 зелёный (health ready, реальный semver, usage).
 * **Remediation (br-xi4.9, коррекция свидетельств релиза)**: перечитка
   персистентных событий `thr_h4pa94xrv5` (`bb thread log --json --all`, 1534
   события) **опровергла** нарратив «cron-turn удерживает steer молча 12+

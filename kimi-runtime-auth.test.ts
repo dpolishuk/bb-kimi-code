@@ -436,4 +436,42 @@ process.stdout.write(${JSON.stringify(JSON.stringify(SCOPED_PAYLOAD))});
       rmSync(binDir, { recursive: true, force: true });
     }
   });
+
+  it("does not retain malformed discovery output in the cache", async () => {
+    const binDir = mkdtempSync(join(tmpdir(), "kimi-fake-bin-"));
+    const counterFile = join(binDir, "count");
+    const markerFile = join(binDir, "works");
+    writeFakeKimi(
+      binDir,
+      `const fs = require("node:fs");
+fs.appendFileSync(${JSON.stringify(counterFile)}, "x");
+if (!fs.existsSync(${JSON.stringify(markerFile)})) {
+  process.stdout.write("this is not json{");
+  process.exit(0);
+}
+process.stdout.write(${JSON.stringify(JSON.stringify(SCOPED_PAYLOAD))});
+`,
+    );
+    vi.stubEnv("PATH", binDir);
+    try {
+      const resolver = createKimiRuntimeAuthResolver();
+      // Concurrent callers still share the one in-flight discovery...
+      const [first, second] = await Promise.all([
+        resolver.resolveKimiRuntimeAuth({ home: HOME }),
+        resolver.resolveKimiRuntimeAuth({ home: HOME }),
+      ]);
+      expect(first).toEqual(FALLBACK);
+      expect(second).toEqual(FALLBACK);
+      expect(readFileSync(counterFile, "utf8")).toBe("x");
+      // ...but a zero exit with malformed JSON is a failed discovery: once
+      // the CLI is repaired, the next read respawns instead of serving the
+      // cached malformed string for the rest of the TTL.
+      writeFileSync(markerFile, "ok");
+      await expect(resolver.resolveKimiRuntimeAuth({ home: HOME })).resolves.toEqual(SCOPED_RESULT);
+      expect(readFileSync(counterFile, "utf8")).toBe("xx");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(binDir, { recursive: true, force: true });
+    }
+  });
 });
