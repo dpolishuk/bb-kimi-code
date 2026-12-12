@@ -130,6 +130,61 @@ function classifyKimiAgentToolCall(
   };
 }
 
+// #6: kimi announces Glob/Grep as ACP kind "read" titled with the bare tool
+// name, then the in_progress update that carries rawInput retitles the call
+// "Searching <pattern>" (Glob) or "Searching for '<pattern>' in <path>"
+// (Grep). kimi also lists the search root in `locations`, so the SDK reads the
+// call as a fileRead of that directory and the row shows the directory name
+// instead of the pattern (live-captured on kimi 2.10.0, 2026-12-12). Once the
+// arguments are known the dialect presents these calls as bb searches.
+const KIMI_GLOB_TITLE = /^Searching (?!for ')/;
+const KIMI_GREP_TITLE = /^Searching for '/;
+
+function readRawInputString(rawInput: unknown, field: string): string | undefined {
+  const value = readRawInputField(rawInput, field);
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+function classifyKimiSearchToolCall(
+  event: AcpToolCallUpdateEvent,
+): AcpClassifiedToolCall | undefined {
+  const title = event.title;
+  if (title === undefined) {
+    return undefined;
+  }
+  const isGlob = title === "Glob" || KIMI_GLOB_TITLE.test(title);
+  const isGrep = title === "Grep" || KIMI_GREP_TITLE.test(title);
+  if (!isGlob && !isGrep) {
+    return undefined;
+  }
+  const pattern = readRawInputString(event.rawInput, "pattern");
+  if (pattern === undefined) {
+    return undefined;
+  }
+  const path = readRawInputString(event.rawInput, "path");
+  const glob = isGrep ? readRawInputString(event.rawInput, "glob") : undefined;
+  const detail =
+    glob !== undefined && path !== undefined
+      ? `${glob} in ${path}`
+      : (glob ?? path);
+  return {
+    item: {
+      type: "search",
+      mode: isGlob ? "path" : "content",
+      query: pattern,
+      ...(path === undefined ? {} : { path }),
+    },
+    presentation: {
+      label: isGlob
+        ? { pending: "Finding files", completed: "Found files" }
+        : { pending: "Searching files", completed: "Searched files" },
+      icon: { glyph: isGlob ? "FolderOpen" : "Search" },
+      title: pattern,
+      ...(detail === undefined ? {} : { detail }),
+    },
+  };
+}
+
 // Kimi Code CLI maintenance facts, verified 2026-10-20 against CLI 2.2.0:
 // - install: official script (macOS/Linux) or PowerShell script (Windows);
 //   there is no official npm package for the 2.x single-binary CLI.
@@ -139,7 +194,8 @@ function classifyKimiAgentToolCall(
 //   session token usage stays available in-thread via /usage.
 export const kimiAcpDialect: AcpDialect = {
   id: "kimi",
-  classifyToolCall: classifyKimiAgentToolCall,
+  classifyToolCall: (event) =>
+    classifyKimiAgentToolCall(event) ?? classifyKimiSearchToolCall(event),
   normalizeCommandEvent: createKimiCommandNormalizer(),
   normalizeToolCallEvent: normalizeKimiToolCallEvent,
   maintenance: {

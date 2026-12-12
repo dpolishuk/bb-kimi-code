@@ -43,6 +43,7 @@ okf_version: "0.2"
 * [Kimi busy-отказ (-32600 turn.agent_busy) убивал turn в bb мгновенно](incidents/2026-12-05-kimi-busy-turn-agent-busy.md) — SDK ретраит только `-32003 session_busy`; fix v0.2.21: wire-шим на launch spec переводит точную форму Kimi в session_busy, bounded wait/retry SDK сохраняет turn живым, ambiguous end_turn не переотправляется.
 
 * [Kimi background Agent запуски теряют background-семантику](incidents/2026-12-05-kimi-background-agent-status.md) — dialect игнорировал `run_in_background`; fix сохраняет флаг и thread-scoped delegation completion, не смешивая его с отдельным Kimi autonomous-turn дефектом.
+* [Kimi Glob/Grep строки показывают имя инструмента или каталог вместо паттерна (#6)](incidents/2026-12-12-kimi-glob-grep-presentation.md) — kimi шлёт Glob/Grep как kind read с locations = корень поиска; SDK 0.6.271 обновляет строку, но показывает имя каталога; dialect классифицирует их как search с паттерном в title (черновик).
 
 * [Scoped Kimi OAuth ломают health и usage](incidents/2026-11-28-kimi-scoped-oauth-usage.md) — Kimi environment-scoped credential filename против legacy hardcoded path; shared resolver читает managed `oauth.key` и configured base URL, health/usage live GREEN.
 
