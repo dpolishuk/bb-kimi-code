@@ -32,6 +32,10 @@ okf_version: "0.2"
 
 # Инциденты
 
+* [Kimi-треды в managed worktree падали на workspace.additional_dir (.git/packed-refs)](incidents/2026-12-12-kimi-worktree-additional-directories.md) — #19: хост до bb 0.52.0 присылает Git-метаданные только как write roots, SDK пересылает их как additionalDirectories; плагин заполняет additionalDirectories существующими директориями; живая проверка не выполнена (draft).
+
+* [Wire-шим не запускался в bb desktop: process.execPath — Electron без ELECTRON_RUN_AS_NODE](incidents/2026-12-12-kimi-electron-run-as-node.md) — v0.2.21: агент падал с «exited (code 0)» до ACP-handshake (#18); fix: ELECTRON_RUN_AS_NODE=1 в spec.env под Electron; живая проверка в desktop ещё не выполнена (draft).
+
 * [Rollout v0.2.21 — reliability-фиксы проверены в реальном bb на Kimi 2.9.0](incidents/2026-12-05-kimi-rollout-real-bb-verification.md) — установка из git-ветки на оба хоста (2.9.0, reversible), real-bb сценарии (live output, background/file, no-turn write, retry, failed turn) зелёные; найден и исправлен background launch-title дефект; cron-steer отклоняется `-32600 turn.agent_busy` и видимо падает failed за секунды (первичный «hold» нарратив опровергнут в br-xi4.9, br-nut закрыт).
 
 * [Kimi 2.9.0 failed turns / retry progress / live command output в bb](incidents/2026-12-05-kimi-turn-progress-and-failures.md) — #5357/#5417 работают через существующий SDK-путь (typed provider/error + failed turn; retry-статус текстом до ответа), #5525 потребовал live-output wire-шим (status-less tool_call_update → in_progress); live 2.9.0 source+dist против локального model double, replay fixture; quota gate сохранён (typed ошибки без recovery hints).

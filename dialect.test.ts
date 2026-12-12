@@ -8,6 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeFakeKimi } from "./fixtures/fake-kimi-bin.js";
 import { kimiAcpDialect } from "./src/dialect.js";
 
+// SDK >= 0.6.255 passes a context to the maintenance hooks. The kimi hooks do
+// not read it; the values only satisfy the type.
+const maintenanceContext = { command: "kimi", env: {} };
+
 // The maintenance hooks resolve Kimi runtime auth through a spawned
 // `kimi provider list --json` and read credentials under the user's home.
 // These tests stay hermetic: HOME points at a temp dir with synthetic
@@ -130,7 +134,7 @@ describe("the kimi ACP dialect maintenance hooks", () => {
       refresh_token: "refresh",
       expires_at: Math.floor(Date.now() / 1000) + 3600,
     });
-    await expect(kimiAcpDialect.maintenance?.readAccount()).resolves.toEqual({
+    await expect(kimiAcpDialect.maintenance?.readAccount(maintenanceContext)).resolves.toEqual({
       email: null,
     });
   });
@@ -147,7 +151,7 @@ describe("the kimi ACP dialect maintenance hooks", () => {
       return new Response(JSON.stringify({ usages: {} }), { status: 200 });
     });
     try {
-      await expect(kimiAcpDialect.maintenance?.readUsage()).resolves.toEqual({
+      await expect(kimiAcpDialect.maintenance?.readUsage(maintenanceContext)).resolves.toEqual({
         supported: true,
         usage: {
           accountEmail: null,
@@ -415,7 +419,7 @@ describe("the kimi ACP dialect subagent classification", () => {
       label: "Compute 2+2",
       background: false,
     });
-    expect(classified?.presentation.detail).toBe("coder");
+    expect(classified?.presentation?.detail).toBe("coder");
   });
 
   it("keeps background Agent launches background through the real delta assembler", () => {
@@ -667,7 +671,7 @@ describe("the kimi ACP dialect subagent classification", () => {
       status: "in_progress",
       rawInput: { description: "two tasks", items: ["a", "b"] },
     });
-    expect(swarm?.presentation.detail).toBe("2 tasks");
+    expect(swarm?.presentation?.detail).toBe("2 tasks");
     const agent = kimiAcpDialect.classifyToolCall?.({
       sessionUpdate: "tool_call_update",
       toolCallId: "0:tool_6",
@@ -676,6 +680,6 @@ describe("the kimi ACP dialect subagent classification", () => {
       status: "in_progress",
       rawInput: { description: "one task" },
     });
-    expect(agent?.presentation.detail).toBe("coder");
+    expect(agent?.presentation?.detail).toBe("coder");
   });
 });

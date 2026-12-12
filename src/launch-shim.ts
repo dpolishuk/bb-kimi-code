@@ -101,6 +101,12 @@ function rewriteLaunchSpec(spec: Record<string, unknown>, program: string, launc
   }
   const originalCommand = spec.command;
   spec.command = process.execPath;
+  if (process.versions.electron !== undefined) {
+    // In the bb desktop app process.execPath is the Electron launcher, which
+    // ignores \`-e\` and starts the app unless ELECTRON_RUN_AS_NODE=1. The host
+    // merges spec.env over its own scrubbed env, so only this key is added.
+    spec.env = { ...(isRecord(spec.env) ? spec.env : {}), ELECTRON_RUN_AS_NODE: "1" };
+  }
   spec.args = ["-e", program, "--", ...launchArgs, originalCommand, ...args];
   return true;
 }
