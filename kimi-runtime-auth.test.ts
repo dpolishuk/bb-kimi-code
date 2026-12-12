@@ -505,3 +505,99 @@ process.stdout.write(${JSON.stringify(JSON.stringify(SCOPED_PAYLOAD))});
     }
   });
 });
+
+describe("Kimi runtime auth API-key discovery", () => {
+  const KEY = "sk-kimi-test-key-0001";
+
+  it("carries the managed provider's apiKey and base URL when there is no OAuth reference", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => ({
+        providers: {
+          "managed:kimi-code": {
+            baseUrl: "https://api.kimi.ai/coding/v1/",
+            type: "kimi",
+            apiKey: KEY,
+          },
+        },
+        models: {},
+      }),
+    });
+
+    expect(result).toEqual({
+      credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
+      usageUrl: "https://api.kimi.ai/coding/v1/usages",
+      apiKey: KEY,
+    });
+  });
+
+  it("keeps the OAuth reference and also reports the apiKey when both exist", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => ({
+        providers: {
+          "managed:kimi-code": {
+            baseUrl: "https://api.kimi.com/coding/v1",
+            oauth: { storage: "file", key: "oauth/kimi-code-scoped" },
+            apiKey: KEY,
+          },
+        },
+      }),
+    });
+
+    expect(result.credentialPath).toBe(
+      join(HOME, ".kimi-code", "credentials", "kimi-code-scoped.json"),
+    );
+    expect(result.apiKey).toBe(KEY);
+  });
+
+  it("ignores an empty or non-string apiKey", async () => {
+    for (const apiKey of ["", 42, null]) {
+      const result = await resolveKimiRuntimeAuth({
+        home: HOME,
+        readProviderList: async () => ({
+          providers: { "managed:kimi-code": { baseUrl: "https://api.kimi.ai/coding/v1", apiKey } },
+        }),
+      });
+      expect(result.apiKey).toBeUndefined();
+      expect(result.usageUrl).toBe("https://api.kimi.com/coding/v1/usages");
+    }
+  });
+
+  it("falls back to config.toml api_key when provider discovery fails", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => {
+        throw new Error("kimi provider list failed");
+      },
+      readConfigToml: async () =>
+        [
+          'default_model = "kimi-code/kimi-for-coding"',
+          '[providers."other"]',
+          'api_key = "sk-other"',
+          '[providers."managed:kimi-code"]',
+          'type = "kimi"',
+          'base_url = "https://api.kimi.ai/coding/v1"',
+          'api_key = "' + KEY + '"',
+        ].join("\n"),
+    });
+
+    expect(result).toEqual({
+      credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
+      usageUrl: "https://api.kimi.ai/coding/v1/usages",
+      apiKey: KEY,
+    });
+  });
+
+  it("does not take an api_key from another provider section in config.toml", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => {
+        throw new Error("kimi provider list failed");
+      },
+      readConfigToml: async () => '[providers."other"]\napi_key = "sk-other"\n',
+    });
+
+    expect(result.apiKey).toBeUndefined();
+  });
+});

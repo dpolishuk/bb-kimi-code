@@ -38,6 +38,11 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   );
   let token = accessTokenOf(credentials);
   if (credentials === undefined || token === undefined) {
+    // No OAuth session: a configured API key is a static Bearer token. It has
+    // nothing to refresh, so it never touches the OAuth endpoint.
+    if (runtimeAuth.apiKey !== undefined) {
+      return await readWithApiKey(fetchImpl, runtimeAuth.usageUrl, runtimeAuth.apiKey);
+    }
     return { supported: true, usage: { status: "unauthenticated" } };
   }
   const canRefresh = refreshTokenOf(credentials) !== undefined;
@@ -80,6 +85,24 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
 
   const payload = (await response.json()) as unknown;
   return { supported: true, usage: mapQuota(payload) };
+}
+
+async function readWithApiKey(
+  fetchImpl: typeof fetch,
+  usageUrl: string,
+  apiKey: string,
+): Promise<ProviderUsageResult> {
+  const response = await probe(fetchImpl, usageUrl, apiKey);
+  if (response instanceof Error) {
+    return errorUsage(response.message.split(apiKey).join("[redacted]"));
+  }
+  if (isRejected(response)) {
+    return errorUsage(`Kimi API key was rejected (HTTP ${response.status})`);
+  }
+  if (!response.ok) {
+    return errorUsage(`usage endpoint returned HTTP ${response.status}`);
+  }
+  return { supported: true, usage: mapQuota((await response.json()) as unknown) };
 }
 
 async function probe(
