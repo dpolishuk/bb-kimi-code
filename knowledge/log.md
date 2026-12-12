@@ -1,5 +1,30 @@
 # Directory Update Log
 
+## 2026-12-12
+
+* **Fix #18 (draft)**: `rewriteLaunchSpec` добавляет `ELECTRON_RUN_AS_NODE=1` в
+  `spec.env`, когда плагин работает под Electron (bb desktop), иначе
+  `process.execPath -e` стартует приложение вместо шима. Добавлен инцидент
+  [2026-12-12-kimi-electron-run-as-node](incidents/2026-12-12-kimi-electron-run-as-node.md);
+  живая проверка в bb desktop не выполнялась.
+* **SDK 0.6.138 → 0.6.271** (#19, на основе PR #20): в dialect.test.ts передаётся
+  обязательный контекст в maintenance hooks, `presentation` стал optional;
+  `tsc --noEmit`, vitest и `bb plugin build` зелёные. Версия плагина не менялась.
+* **Worktree roots (#19, CodeRabbit на PR #21)**: bump SDK один не чинит хосты bb < 0.52.0 —
+  они шлют `.git/packed-refs` только в `additionalWorkspaceWriteRoots`, а SDK 0.6.271 откатывается на них
+  для ACP `additionalDirectories`. `src/additional-directories.ts` заполняет `additionalDirectories`
+  существующими директориями, если хост его не прислал. Инцидент
+  [2026-12-12-kimi-worktree-additional-directories](incidents/2026-12-12-kimi-worktree-additional-directories.md);
+  живая проверка не выполнялась.
+* **Fix (#10, merge с `main`)**: ветка влита с `origin/main` (merge, без
+  rebase/force-push); `host.ts` без удалённого `handshake-fork`:
+  `withKimiInstallation` обёрнут вокруг `routeKimiLaunchesThroughWireShim`
+  внутри `mapPlanPromptMode` (shim правит только session-launch запросы).
+  CodeRabbit: статус installation теперь выбирает executable и читает его
+  версию под `acpLaunchSpec.env.PATH` (а не PATH bridge); тест
+  `officialKimiExecutablePath` ожидает `kimi.exe` на win32.
+  Проверки: typecheck, 180 passed/24 skipped, `bb plugin build`.
+
 ## 2026-12-06
 
 * **Release v0.2.21 опубликован и переведён на semver-канал**: PR #17 влит в
@@ -254,6 +279,16 @@
   реальные health `ready` / usage `ok`. Подробности — в
   [инциденте](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
 
+## 2026-11-27
+
+* **Fix (#10)**: `withKimiInstallation` больше не перехватывает installation
+  status/run по одному валидному `command`. Полный запрос проверяется Zod-
+  контрактами SDK; мусорные params отвечают `INVALID_PARAMS (-32602)`.
+  Официальный installer предлагается как update только для бинаря из
+  `~/.kimi-code/bin` (realpath), а не для shadowed Homebrew `kimi`.
+  RED/GREEN: тесты в `installation.test.ts` (invalid params; Homebrew не
+  получает update action). Контракт обновлён в
+  [декларации провайдера](contracts/provider-declaration.md).
 ## 2026-11-25
 
 * **Update (v0.2.20)**: running/tip fork теперь поддерживается через SDK
@@ -293,6 +328,17 @@
   Kimi-side изменения, ограничения historical fork/predictions/Tower/SSH и отдельно
   непроверенные Bedrock и live plan timeline. Ссылка добавлена в index и decision
   об ACP; кода и релиз это не меняет.
+
+## 2026-11-14
+
+* **Feature (#3)**: maintenance теперь сообщает `latestVersion` и
+  `needsUpdate`, а Updates может запустить официальный installer. Async
+  `withKimiInstallation` перехватывает installation status/run, читает версию
+  из launch command и кэширует `/kimi-code/latest` на 5 минут. Канал installer
+  не смешивается с npm `latest`, потому что их версии могут расходиться.
+  RED: отсутствовал `src/kimi-installation.js`; GREEN: 5 focused tests,
+  полный набор 75 passed/11 live skipped, live maintenance, typecheck и build.
+  Контракт добавлен в [декларацию провайдера](contracts/provider-declaration.md).
 
 ## 2026-11-09
 
