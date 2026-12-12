@@ -8,6 +8,12 @@ import {
   withoutBridgeRuntimeEnv,
 } from "@get-bb/plugin-sdk/provider-bridge";
 
+import {
+  accessTokenOf,
+  parseCredentials,
+  readCredentialsFile,
+} from "./kimi-oauth-refresh.js";
+
 const DEFAULT_BASE_URL = "https://api.kimi.com/coding/v1";
 const PROVIDER_LIST_TIMEOUT_MS = 5_000;
 const PROVIDER_LIST_KILL_ESCALATION_MS = 250;
@@ -102,9 +108,17 @@ export function createKimiRuntimeAuthResolver(
             readFile(join(kimiHome(home), "config.toml"), "utf8").catch(() => undefined));
           const parsed = toml === undefined ? undefined : parseManagedApiKey(toml);
           if (parsed === undefined) return fallback;
+          // config.toml (possibly from a separate KIMI_CODE_HOME profile) may
+          // describe an API-key provider, but `fallback.credentialPath` is the
+          // default OAuth credential file. If that file holds an OAuth access
+          // token, readKimiUsage will send it, so the endpoint must stay the
+          // default OAuth one; the API key remains only as the no-OAuth fallback.
+          const usageUrl = (await hasOAuthAccessToken(fallback.credentialPath))
+            ? fallback.usageUrl
+            : `${parsed.baseUrl ?? DEFAULT_BASE_URL}/usages`;
           return {
             ...fallback,
-            usageUrl: `${parsed.baseUrl ?? DEFAULT_BASE_URL}/usages`,
+            usageUrl,
             apiKey: parsed.apiKey,
           };
         } catch {
@@ -132,6 +146,9 @@ export function createKimiRuntimeAuthResolver(
           // An API-key provider has no OAuth reference; its own base URL
           // applies. Without a key the legacy default is kept unchanged.
           if (apiKey === undefined) return fallback;
+          // Same binding as the config fallback: an existing OAuth token in the
+          // default credential file keeps the default OAuth usage endpoint.
+          if (await hasOAuthAccessToken(fallback.credentialPath)) return withKey(fallback);
           const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
           return withKey({ ...fallback, usageUrl: `${baseUrl}/usages` });
         }
@@ -185,6 +202,13 @@ function kimiHome(home: string): string {
   return override !== undefined && override.length > 0 ? override : join(home, ".kimi-code");
 }
 
+// True when the credential file readKimiUsage will consult holds an OAuth
+// access token, i.e. the usage probe will authenticate with OAuth.
+async function hasOAuthAccessToken(credentialPath: string): Promise<boolean> {
+  const credentials = parseCredentials(await readCredentialsFile(credentialPath));
+  return accessTokenOf(credentials) !== undefined;
+}
+
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
@@ -204,10 +228,14 @@ function parseManagedApiKey(
       continue;
     }
     if (!inManaged) continue;
-    const pair = /^\s*(api_key|base_url)\s*=\s*(?:"([^"]*)"|'([^']*)')/u.exec(line);
+    const pair =
+      /^\s*(?:(api_key|base_url)|"(api_key|base_url)"|'(api_key|base_url)')\s*=\s*(?:"([^"]*)"|'([^']*)')/u.exec(
+        line,
+      );
     if (pair === null) continue;
-    const value = pair[2] ?? pair[3] ?? "";
-    if (pair[1] === "api_key") apiKey = nonEmptyString(value);
+    const key = pair[1] ?? pair[2] ?? pair[3];
+    const value = pair[4] ?? pair[5] ?? "";
+    if (key === "api_key") apiKey = nonEmptyString(value);
     else baseUrl = normalizeBaseUrl(value);
   }
   if (apiKey === undefined) return undefined;

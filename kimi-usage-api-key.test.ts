@@ -147,3 +147,53 @@ describe("Kimi usage with an API key", () => {
     expect(h.calls).toHaveLength(0);
   });
 });
+
+describe("Kimi usage with a malformed or null response body", () => {
+  const invalid = {
+    supported: true,
+    usage: {
+      accountEmail: null,
+      planLabel: null,
+      status: "error",
+      message: "usage endpoint returned an invalid response body",
+    },
+  };
+  const bodies = [
+    ["malformed JSON", "{not json"],
+    ["JSON null", "null"],
+    ["a JSON string", '"oops"'],
+    ["a JSON number", "42"],
+  ] as const;
+
+  it.each(bodies)("returns an error status for %s on the API-key path", async (_label, body) => {
+    const h = harness(() => new Response(body, { status: 200 }));
+    await expect(
+      readKimiUsage({ fetchImpl: h.fetchImpl, now: () => NOW_MS, runtimeAuth: runtimeAuth(KEY) }),
+    ).resolves.toEqual(invalid);
+    expect(h.calls.map((c) => c.authorization)).toEqual(["Bearer " + KEY]);
+  });
+
+  it.each(bodies)("returns an error status for %s on the OAuth path", async (_label, body) => {
+    const h = harness(() => new Response(body, { status: 200 }));
+    await expect(
+      readKimiUsage({
+        fetchImpl: h.fetchImpl,
+        now: () => NOW_MS,
+        credentials: oauthJson(),
+        runtimeAuth: runtimeAuth(undefined),
+      }),
+    ).resolves.toEqual(invalid);
+    expect(h.calls.map((c) => c.authorization)).toEqual(["Bearer oauth-access"]);
+  });
+
+  it("still maps a valid quota response on both paths", async () => {
+    for (const options of [
+      { runtimeAuth: runtimeAuth(KEY) },
+      { runtimeAuth: runtimeAuth(undefined), credentials: oauthJson() },
+    ]) {
+      const h = harness(() => new Response(JSON.stringify(usageBody()), { status: 200 }));
+      const result = await readKimiUsage({ fetchImpl: h.fetchImpl, now: () => NOW_MS, ...options });
+      expect(result).toMatchObject({ usage: { status: "ok" } });
+    }
+  });
+});

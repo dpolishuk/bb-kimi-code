@@ -83,7 +83,10 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     return errorUsage(`usage endpoint returned HTTP ${response.status}`);
   }
 
-  const payload = (await response.json()) as unknown;
+  const payload = await readUsagePayload(response);
+  if (payload === INVALID_BODY) {
+    return errorUsage("usage endpoint returned an invalid response body");
+  }
   return { supported: true, usage: mapQuota(payload) };
 }
 
@@ -102,7 +105,11 @@ async function readWithApiKey(
   if (!response.ok) {
     return errorUsage(`usage endpoint returned HTTP ${response.status}`);
   }
-  return { supported: true, usage: mapQuota((await response.json()) as unknown) };
+  const payload = await readUsagePayload(response);
+  if (payload === INVALID_BODY) {
+    return errorUsage("usage endpoint returned an invalid response body");
+  }
+  return { supported: true, usage: mapQuota(payload) };
 }
 
 async function probe(
@@ -121,6 +128,21 @@ async function probe(
 
 function isRejected(response: Response | Error): boolean {
   return !(response instanceof Error) && (response.status === 401 || response.status === 403);
+}
+
+const INVALID_BODY = Symbol("invalid usage body");
+
+// A 200 with a malformed JSON body, or with JSON `null` / a non-object, is an
+// error status rather than a rejection of the usage read.
+async function readUsagePayload(response: Response): Promise<unknown> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return INVALID_BODY;
+  }
+  if (typeof payload !== "object" || payload === null) return INVALID_BODY;
+  return payload;
 }
 
 function errorUsage(message: string): ProviderUsageResult {
