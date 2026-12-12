@@ -2,6 +2,19 @@
 
 ## 2026-12-12
 
+* **Fix (usage по API-ключу)**: `provider/usage` возвращал `unauthenticated`, когда Kimi
+  настроен на `api_key`, а не на OAuth, хотя `GET <baseUrl>/usages` с этим ключом отвечает
+  200. `resolveKimiRuntimeAuth` теперь отдаёт `apiKey` управляемого провайдера
+  (`kimi provider list --json` → `apiKey`, при сбое discovery — `api_key` из
+  `config.toml`, секция `[providers."managed:kimi-code"]`, с учётом `KIMI_CODE_HOME`), а
+  `readKimiUsage` использует его как Bearer, только если нет OAuth `access_token` (OAuth и
+  refresh из #22 имеют приоритет и не менялись). С ключом OAuth refresh не вызывается;
+  401/403 → `error` «Kimi API key was rejected», ключ в сообщения не попадает. RED→GREEN:
+  `kimi-usage-api-key.test.ts` + 5 тестов в `kimi-runtime-auth.test.ts`. Живьём (kimi 2.10.0,
+  изолированный HOME только с `api_key`): `dist/host.js` `provider/usage` → `ok`
+  (5h + Weekly), без ключа → `unauthenticated`; `kimi-live.maintenance.test.ts` passed.
+  Контракт: [kimi-oauth-refresh](contracts/kimi-oauth-refresh.md).
+
 * **Fix #18 (draft)**: `rewriteLaunchSpec` добавляет `ELECTRON_RUN_AS_NODE=1` в
   `spec.env`, когда плагин работает под Electron (bb desktop), иначе
   `process.execPath -e` стартует приложение вместо шима. Добавлен инцидент

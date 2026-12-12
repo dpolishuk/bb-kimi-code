@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readKimiAccountFromDisk } from "./src/kimi-account.js";
 import { readKimiUsage } from "./src/kimi-usage.js";
@@ -21,6 +21,16 @@ function providerPayload(oauth: unknown, baseUrl: unknown) {
 }
 
 const HOME = "/home/kimi-test";
+
+// The config fallback reads $KIMI_CODE_HOME/config.toml when discovery fails,
+// so a developer's exported KIMI_CODE_HOME must not leak into tests that
+// expect no config. Tests of that override stub it explicitly.
+beforeEach(() => {
+  vi.stubEnv("KIMI_CODE_HOME", undefined);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("Kimi runtime auth resolution", () => {
   it("resolves a scoped OAuth credential and the configured global usage URL", async () => {
@@ -503,5 +513,261 @@ process.stdout.write(${JSON.stringify(JSON.stringify(SCOPED_PAYLOAD))});
       vi.unstubAllEnvs();
       rmSync(binDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("Kimi runtime auth API-key discovery", () => {
+  const KEY = "sk-kimi-test-key-0001";
+
+  it("carries the managed provider's apiKey and base URL when there is no OAuth reference", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => ({
+        providers: {
+          "managed:kimi-code": {
+            baseUrl: "https://api.kimi.ai/coding/v1/",
+            type: "kimi",
+            apiKey: KEY,
+          },
+        },
+        models: {},
+      }),
+    });
+
+    expect(result).toEqual({
+      credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
+      usageUrl: "https://api.kimi.ai/coding/v1/usages",
+      apiKey: KEY,
+    });
+  });
+
+  it("keeps the OAuth reference and also reports the apiKey when both exist", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => ({
+        providers: {
+          "managed:kimi-code": {
+            baseUrl: "https://api.kimi.com/coding/v1",
+            oauth: { storage: "file", key: "oauth/kimi-code-scoped" },
+            apiKey: KEY,
+          },
+        },
+      }),
+    });
+
+    expect(result.credentialPath).toBe(
+      join(HOME, ".kimi-code", "credentials", "kimi-code-scoped.json"),
+    );
+    expect(result.apiKey).toBe(KEY);
+  });
+
+  it("ignores an empty or non-string apiKey", async () => {
+    for (const apiKey of ["", 42, null]) {
+      const result = await resolveKimiRuntimeAuth({
+        home: HOME,
+        readProviderList: async () => ({
+          providers: { "managed:kimi-code": { baseUrl: "https://api.kimi.ai/coding/v1", apiKey } },
+        }),
+      });
+      expect(result.apiKey).toBeUndefined();
+      expect(result.usageUrl).toBe("https://api.kimi.com/coding/v1/usages");
+    }
+  });
+
+  it("falls back to config.toml api_key when provider discovery fails", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => {
+        throw new Error("kimi provider list failed");
+      },
+      readConfigToml: async () =>
+        [
+          'default_model = "kimi-code/kimi-for-coding"',
+          '[providers."other"]',
+          'api_key = "sk-other"',
+          '[providers."managed:kimi-code"]',
+          'type = "kimi"',
+          'base_url = "https://api.kimi.ai/coding/v1"',
+          'api_key = "' + KEY + '"',
+        ].join("\n"),
+    });
+
+    expect(result).toEqual({
+      credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
+      usageUrl: "https://api.kimi.ai/coding/v1/usages",
+      apiKey: KEY,
+    });
+  });
+
+  it("does not take an api_key from another provider section in config.toml", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => {
+        throw new Error("kimi provider list failed");
+      },
+      readConfigToml: async () => '[providers."other"]\napi_key = "sk-other"\n',
+    });
+
+    expect(result.apiKey).toBeUndefined();
+  });
+});
+
+describe("Kimi runtime auth keeps OAuth credentials bound to their endpoint", () => {
+  const KEY = "sk-kimi-test-key-0002";
+  const DEFAULT_USAGE_URL = "https://api.kimi.com/coding/v1/usages";
+  const API_KEY_PROVIDER = {
+    providers: {
+      "managed:kimi-code": {
+        baseUrl: "https://api.kimi.ai/coding/v1",
+        type: "kimi",
+        apiKey: KEY,
+      },
+    },
+  };
+  const API_KEY_TOML = [
+    '[providers."managed:kimi-code"]',
+    'base_url = "https://api.kimi.ai/coding/v1"',
+    'api_key = "' + KEY + '"',
+  ].join("\n");
+  const oauth = JSON.stringify({ access_token: "oauth-access", refresh_token: "oauth-refresh" });
+
+  function withHome(
+    credentials: string | undefined,
+    run: (home: string) => Promise<void>,
+  ): () => Promise<void> {
+    return async () => {
+      const home = mkdtempSync(join(tmpdir(), "kimi-oauth-binding-"));
+      const credentialDir = join(home, ".kimi-code", "credentials");
+      mkdirSync(credentialDir, { recursive: true });
+      if (credentials !== undefined) {
+        writeFileSync(join(credentialDir, "kimi-code.json"), credentials);
+      }
+      try {
+        await run(home);
+      } finally {
+        rmSync(home, { recursive: true, force: true });
+      }
+    };
+  }
+
+  async function withApiKeyProfile(run: () => Promise<void>): Promise<void> {
+    const profile = mkdtempSync(join(tmpdir(), "kimi-api-key-profile-"));
+    writeFileSync(join(profile, "config.toml"), API_KEY_TOML);
+    vi.stubEnv("KIMI_CODE_HOME", profile);
+    try {
+      await run();
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  }
+
+  const discoveryFails = async () => {
+    throw new Error("kimi provider list failed");
+  };
+
+  it(
+    "keeps the default OAuth usage URL when an API-key provider has no OAuth reference but kimi-code.json holds an OAuth token",
+    withHome(oauth, async (home) => {
+      const result = await resolveKimiRuntimeAuth({
+        home,
+        readProviderList: async () => API_KEY_PROVIDER,
+      });
+      expect(result).toEqual({
+        credentialPath: join(home, ".kimi-code", "credentials", "kimi-code.json"),
+        usageUrl: DEFAULT_USAGE_URL,
+        apiKey: KEY,
+      });
+
+      let fetched: { url: string; authorization: string | null } | undefined;
+      await readKimiUsage({
+        runtimeAuth: result,
+        fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+          fetched = {
+            url: String(url),
+            authorization: new Headers(init?.headers).get("authorization"),
+          };
+          return new Response(JSON.stringify({ usages: {} }), { status: 200 });
+        }) as typeof fetch,
+      });
+      expect(fetched).toEqual({ url: DEFAULT_USAGE_URL, authorization: "Bearer oauth-access" });
+    }),
+  );
+
+  it(
+    "uses the API-key provider base URL when kimi-code.json has no OAuth access token",
+    withHome(JSON.stringify({ refresh_token: "r" }), async (home) => {
+      const result = await resolveKimiRuntimeAuth({
+        home,
+        readProviderList: async () => API_KEY_PROVIDER,
+      });
+      expect(result.usageUrl).toBe("https://api.kimi.ai/coding/v1/usages");
+      expect(result.apiKey).toBe(KEY);
+    }),
+  );
+
+  it(
+    "keeps the default OAuth usage URL when a separate KIMI_CODE_HOME API-key profile is used as the config fallback",
+    withHome(oauth, async (home) => {
+      await withApiKeyProfile(async () => {
+        const result = await resolveKimiRuntimeAuth({ home, readProviderList: discoveryFails });
+        expect(result).toEqual({
+          credentialPath: join(home, ".kimi-code", "credentials", "kimi-code.json"),
+          usageUrl: DEFAULT_USAGE_URL,
+          apiKey: KEY,
+        });
+      });
+    }),
+  );
+
+  it(
+    "uses the config.toml base URL from KIMI_CODE_HOME when there is no OAuth token",
+    withHome(undefined, async (home) => {
+      await withApiKeyProfile(async () => {
+        const result = await resolveKimiRuntimeAuth({ home, readProviderList: discoveryFails });
+        expect(result.usageUrl).toBe("https://api.kimi.ai/coding/v1/usages");
+        expect(result.apiKey).toBe(KEY);
+      });
+    }),
+  );
+});
+
+describe("Kimi config.toml quoted keys", () => {
+  const KEY = "sk-kimi-test-key-0003";
+
+  it.each([
+    ['"api_key"', '"base_url"'],
+    ["'api_key'", "'base_url'"],
+    ['"api_key"', "base_url"],
+    ["api_key", "'base_url'"],
+  ])("reads %s and %s of the managed provider", async (apiKeyName, baseUrlName) => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => {
+        throw new Error("kimi provider list failed");
+      },
+      readConfigToml: async () =>
+        [
+          '[providers."managed:kimi-code"]',
+          baseUrlName + ' = "https://api.kimi.ai/coding/v1"',
+          apiKeyName + ' = "' + KEY + '"',
+        ].join("\n"),
+    });
+    expect(result).toEqual({
+      credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
+      usageUrl: "https://api.kimi.ai/coding/v1/usages",
+      apiKey: KEY,
+    });
+  });
+
+  it("reads a single-quoted value of a quoted key", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => {
+        throw new Error("kimi provider list failed");
+      },
+      readConfigToml: async () =>
+        "[providers.'managed:kimi-code']\n\"api_key\" = '" + KEY + "'\n",
+    });
+    expect(result.apiKey).toBe(KEY);
   });
 });
