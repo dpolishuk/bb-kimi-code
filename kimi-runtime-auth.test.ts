@@ -44,6 +44,36 @@ describe("Kimi runtime auth resolution", () => {
     });
   });
 
+  it("carries the managed provider's persisted OAuth host for token refresh", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () =>
+        providerPayload(
+          {
+            storage: "file",
+            key: "oauth/kimi-code-env-scoped",
+            oauthHost: "https://auth.kimi.example.test/",
+          },
+          "https://api.kimi.ai/coding/v1",
+        ),
+    });
+
+    expect(result.oauthHost).toBe("https://auth.kimi.example.test");
+  });
+
+  it("ignores a non-http OAuth host", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () =>
+        providerPayload(
+          { storage: "file", key: "oauth/kimi-code", oauthHost: "file:///etc/passwd" },
+          "https://api.kimi.ai/coding/v1",
+        ),
+    });
+
+    expect(result.oauthHost).toBeUndefined();
+  });
+
   it("parses the JSON text returned by the provider process", async () => {
     const result = await resolveKimiRuntimeAuth({
       home: HOME,
