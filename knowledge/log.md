@@ -24,6 +24,14 @@
   версию под `acpLaunchSpec.env.PATH` (а не PATH bridge); тест
   `officialKimiExecutablePath` ожидает `kimi.exe` на win32.
   Проверки: typecheck, 180 passed/24 skipped, `bb plugin build`.
+* **Usage сам обновляет Kimi OAuth-токен (issue #11)**: новый
+  `src/kimi-oauth-refresh.ts` повторяет refresh-контракт Kimi CLI
+  (`MoonshotAI/kimi-code@2c23a7c`): превентивный refresh в пороге
+  `max(300s, expires_in*0.5)`, один refresh+retry после 401/403, общий с CLI
+  proper-lockfile lock, атомарная 0600-запись с сохранением неизвестных полей,
+  восстановление после конкурентной ротации. Новый контракт
+  [kimi-oauth-refresh](contracts/kimi-oauth-refresh.md) (draft: живой refresh
+  не проверен). Вероятно, объясняет `expired` на Mac mini из записи 2026-12-06.
 
 ## 2026-12-06
 
