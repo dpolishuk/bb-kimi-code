@@ -7,6 +7,9 @@
   `process.execPath -e` стартует приложение вместо шима. Добавлен инцидент
   [2026-12-12-kimi-electron-run-as-node](incidents/2026-12-12-kimi-electron-run-as-node.md);
   живая проверка в bb desktop не выполнялась.
+* **SDK 0.6.138 → 0.6.271** (#19, на основе PR #20): в dialect.test.ts передаётся
+  обязательный контекст в maintenance hooks, `presentation` стал optional;
+  `tsc --noEmit`, vitest и `bb plugin build` зелёные. Версия плагина не менялась.
 
 ## 2026-12-06
 
