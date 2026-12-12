@@ -1,5 +1,16 @@
 # Directory Update Log
 
+## 2026-12-12
+
+* **Fix (#10, merge с `main`)**: ветка влита с `origin/main` (merge, без
+  rebase/force-push); `host.ts` без удалённого `handshake-fork`:
+  `withKimiInstallation` обёрнут вокруг `routeKimiLaunchesThroughWireShim`
+  внутри `mapPlanPromptMode` (shim правит только session-launch запросы).
+  CodeRabbit: статус installation теперь выбирает executable и читает его
+  версию под `acpLaunchSpec.env.PATH` (а не PATH bridge); тест
+  `officialKimiExecutablePath` ожидает `kimi.exe` на win32.
+  Проверки: typecheck, 180 passed/24 skipped, `bb plugin build`.
+
 ## 2026-12-06
 
 * **Release v0.2.21 опубликован и переведён на semver-канал**: PR #17 влит в
@@ -253,17 +264,6 @@
   JSON text процесса не парсился; GREEN: 80 unit passed, live maintenance и
   реальные health `ready` / usage `ok`. Подробности — в
   [инциденте](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
-
-## 2026-12-12
-
-* **Fix (#10, merge с `main`)**: ветка влита с `origin/main` (merge, без
-  rebase/force-push); `host.ts` без удалённого `handshake-fork`:
-  `withKimiInstallation` обёрнут вокруг `routeKimiLaunchesThroughWireShim`
-  внутри `mapPlanPromptMode` (shim правит только session-launch запросы).
-  CodeRabbit: статус installation теперь выбирает executable и читает его
-  версию под `acpLaunchSpec.env.PATH` (а не PATH bridge); тест
-  `officialKimiExecutablePath` ожидает `kimi.exe` на win32.
-  Проверки: typecheck, 180 passed/24 skipped, `bb plugin build`.
 
 ## 2026-11-27
 
