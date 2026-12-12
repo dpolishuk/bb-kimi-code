@@ -1,5 +1,270 @@
 # Directory Update Log
 
+## 2026-12-06
+
+* **Release v0.2.21 опубликован и переведён на semver-канал**: PR #17 влит в
+  `main` merge `9ccf505`; merged tree совпал с reviewed `ba0611a` и прошёл
+  166 unit tests / 24 live-gated skipped, typecheck и `bb plugin build`.
+  Immutable tag `v0.2.21` запушен на `9ccf505`; catalog range `^0.2.0`
+  редактировать не потребовалось. Установка переключена с feature-ветки на
+  `git:https://github.com/dpolishuk/bb-kimi-code.git@^0.2.0`; `bb plugin
+  source` резолвит `v0.2.21 (9ccf50580e15)`, plugin 0.2.21 running,
+  `bb plugin outdated` — current. Real-bb release smoke
+  `thr_fy285cxpmi` вернул `KIMI-0.2.21-RELEASE-OK` (тред заархивирован).
+  На обоих connected hosts Kimi CLI 2.9.0, provider available и все 6 моделей
+  доступны. Usage на mycaller.xyz `ok`; на Dmitry's Mac mini свежий
+  `--refresh` остаётся `expired` — требуется host-local `kimi login`,
+  credentials не изменялись. Offline-хосты не трогали. Nonblocking
+  presentation-race остаётся отдельным `br-4r3`.
+
+## 2026-12-05
+
+* **Cleanup (br-xi4.11, финал merge record + deferral неблокирующей гонки)**:
+  документационная уборка после dual final gate, без смены production
+  behavior. `docs/architecture.md`: канонический conformance count 16→17
+  (пересчёт br-xi4.9 на том же SDK 0.6.138). Инцидент autonomous-fs-write:
+  историческая запись 16/16 аннотирована пересчётом в фактические 17/17;
+  ограничение concurrent same-path заострено — гонка может дать лишний пустой
+  fileChange и, в зависимости от чередования завершений (completion
+  interleaving), standalone duplicate content-событие; добавлена ссылка на
+  follow-up br-4r3. `knowledge/index.md`: project-state summary обновлён со
+  stale v0.1.0 на актуальный plugin v0.2.21. PR #17 body: unit verification
+  обновлено до 166 passed / 24 live-gated skipped, final/installed commit,
+  br-4r3 упомянут как nonblocking follow-up. Ответ на Codex P2
+  discussion_r4814106814 (`src/wire-shim.ts:269`): гонка подтверждена как
+  узкая presentation-only; thread resolved.
+
+  Deferral br-4r3 (P2, nonblocking): два overlapping turn-less
+  `fs/write_text_file` для одного пути порождают отдельные синтезированные
+  `bb-fswrite` call'ы; SDK unique-path merge может эмитить standalone write
+  плюс пустой синтезированный fileChange. Доказательства, что гонка —
+  presentation-only: файлы реально записаны и корректны, turn'ы сбалансированы
+  (bounded), нет `provider/unhandled` и нет зависшего turn'а; узкое
+  precondition — только concurrent same-path без открытого turn'а до первого
+  ответа. Уже bounded/задокументировано в br-xi4; fix (serialize same-path
+  synthesized writes / `pendingWrites` в `nativeEditCallWouldMerge`) отложен
+  в br-4r3 как post-epic polish, не acceptance failure br-xi4.
+
+* **Remediation (br-xi4.10, финальные находки ревью PR #17)**: закрыты три
+  поздние находки CodeRabbit. (1) `wire-shim.test.ts`: каждый spawn'нутый
+  шим трекается (`trackShim` в `startShim` и в двух прямых spawn-тестах),
+  top-level `afterEach` терминирует и дожидается оставшихся (SIGTERM →
+  grace 1 s → SIGKILL, resolve по `close`), поэтому упавший или
+  затаймаутивший тест больше не оставляет шим и fake-агента жить;
+  close-based ассерты и readiness-handshake'и сохранены. Failure-mutation
+  проверка (временные PROBE-тесты, не закоммичены): принудительное падение
+  сразу после spawn — с фиксом /proc-скан не находит ни шима, ни агента
+  (5/5 прогонов), с заглушенным трекингом находит ровно оба процесса.
+  (2) `kimi-runtime-auth`: кэш discovery больше не удерживает malformed
+  JSON — payload парсится внутри кэшированного promise, parse-ошибка
+  отклоняет его и вытесняет именно эту запись (guard `cache === entry`),
+  in-flight sharing для валидных результатов, TTL/fingerprint-инвалидация
+  и failure-семантика неизменны; RED-тест (zero-exit с невалидным JSON →
+  после «починки» CLI следующий вызов respawn'ит discovery: counter «xx»,
+  scoped-результат) падал на старом коде ровно на reuse из кэша;
+  timeout/SIGKILL-путь не тронут (18/18 runtime-auth). (3) Аддендум
+  scoped-OAuth инцидента: output-cap описан как 1 000 000 UTF-16 code units
+  с проверкой `output.length` до добавления каждого chunk, поэтому
+  последний chunk может превысить лимит — соответствует коду и тестам.
+  Верификация: `npm test` 166 passed / 24 skipped (live-gated) на обычном
+  и на пустом HOME, typecheck и `bb plugin build` чистые, live maintenance
+  на Kimi 2.9.0 зелёный (health ready, реальный semver, usage).
+* **Remediation (br-xi4.9, коррекция свидетельств релиза)**: перечитка
+  персистентных событий `thr_h4pa94xrv5` (`bb thread log --json --all`, 1534
+  события) **опровергла** нарратив «cron-turn удерживает steer молча 12+
+  минут»: оба steer'а отклонены `-32600 turn.agent_busy`, транслированы шимом
+  (`reason: session_busy` в detail `provider/error`) и видимо завершились
+  `turn/completed failed` за 8.4 с (steer 1: requested +157.0 с → failed
+  +165.4 с) и 10.3 с (steer 2: +910.4 с → +920.7 с); cron-turn стримил
+  item-дельты ПОСЛЕ steer'а; движковый wire.jsonl не содержит probe
+  `turn.prompt` — ожидаемо для rejected, не queued. `br-nut` закрыт как
+  недействительный; нарратив исправлен в rollout/busy инцидентах (старые
+  формулировки сохранены с пометками), SKILL.md и теле PR #17. Живой
+  conformance-прогон на том же SDK 0.6.138 подтвердил **17/17** канонических
+  правил — записанное «16/16» было ошибкой подсчёта; исправлено в README
+  badge, banner, решении acp-over-custom-bridge и rollout-инциденте.
+  Review-находки PR #17: `provider.error` → `provider/error` в ассертах
+  собранных событий (4 места, ранее вакуумные) + статус turn'а в direct-write
+  live-тесте; wire-shim тесты — `close` вместо `exit` и readiness-handshake
+  чанков вместо фиксированной задержки; contention-тесты autonomous теперь
+  требуют доказательства busy-окна из собранных нативных bb-событий
+  (turn/input/accepted probe'а между завершением launch-turn'а и завершением
+  автономного turn'а — промах окна падает громко, а не проходит вакуумно) и
+  ответа probe'а отдельным agentMessage-item'ом (ассемблер минтит item id на
+  сообщение; у сырых дельт ключ per-channel, идентичность сообщений есть
+  только в собранных событиях);
+  runbook пинит 2.7.3 бинарь (`/root/.kimi-code/bin/kimi-2.7.3.backup`) для
+  сравнения; списки покрытия `BB_KIMI_COMMAND` дополнены fs-write/progress.
+  package-lock синхронизирован с 0.2.21. Плагин переустановлен на финальном
+  коммите `b42120b` (bb plugin update из git-ветки; Kimi 2.9.0 на обоих
+  хостах); повторный real-bb smoke в изолированных тредах (все остановлены и
+  заархивированы): live output (форма идентична rollout'у — уточнён
+  пересчёт дельт в сценарии 1), background+file (`background: true`, thread
+  scope, diff), no-turn write через 48 с после launch-turn'а (0
+  unhandled), busy-visible (steer в poem-cron-turn → provider/error
+  `turn.agent_busy`/`session_busy` + failed через 7.2 с; контрольный steer
+  в паузу доставлен ровно раз), retry progress (attempt 2 → 3 → ответ,
+  3 запроса к double), failed turn (typed `provider.api_error`, failed).
+  Треды: `thr_dms6ekx78y`, `thr_6hegp6396c`, `thr_btmd6rvdnp`,
+  `thr_gv44ssmxp7`, `thr_5w8ntatqyp`, `thr_antsp663ry`, `thr_xznve7629h`.
+
+* **Remediation (br-xi4.8, bounded discovery + герметичные тесты)**:
+  `readKimiProviderList` больше не висит на процессе, игнорирующем SIGTERM, —
+  promise отклоняется ровно в дедлайн (5 s), SIGKILL через 250 ms grace
+  (тот же путь на output-cap 1 MiB), поздний output после settlement
+  игнорируется; RED-проба висла до 15-секундного таймаута. Discovery
+  (`kimi provider list --json`) кэшируется на 5 минут через
+  `createKimiRuntimeAuthResolver`: coalescing конкурентных вызовов,
+  инвалидация по смене `PATH`/`HOME`/`KIMI_CODE_HOME`, неудачи не
+  кэшируются; кэшируется только discovery, не usage API; PR #15 seam
+  `readProviderList` обходит кэш. Maintenance-тесты dialect герметизированы
+  (temp HOME + fake `kimi` первым в PATH — SDK HostToolchain подмешивает
+  `/usr/local/bin` в PATH ребёнка, пустой stub не изолирует): credential-less
+  RED (2 падения с пустым HOME) → GREEN, весь `npm test` 165 passed / 0
+  failed идентично с пустым `HOME` и на host. Live Stop-hook тест больше не
+  копирует реальный `config.toml` verbatim (содержит `api_key`):
+  `sanitizeKimiConfigToml` (fixtures/kimi-config.ts) вырезает secret-ключи
+  (на реальном конфиге: 3 строки `api_key`, oauth/models/default_model
+  сохранены), credentials по-прежнему только symlink'ятся. Typecheck/build
+  чистые; live Kimi 2.9.0: maintenance (scoped health+usage), quota-gate
+  (typed `rateLimited`), Stop-hook autonomous turn на санитизированном
+  конфиге — зелёные. Подробности — в
+  [аддендуме инцидента scoped OAuth](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
+
+* **Remediation (br-xi4.7, консолидация wire-шимов)**: три вложенных
+  `node -e` процесса (busy → fs-write → live-output) заменены одним
+  self-contained нормализатором `src/wire-shim.ts`
+  (`node -e <program> -- busy=1,fs-write=1,live-output=1 kimi acp`) с
+  фиксированным внутренним порядком трансформаций на agent-строку:
+  live-output → fs-write → busy. Kill-switch'и
+  `BB_KIMI_BUSY_SHIM`/`BB_KIMI_FS_WRITE_SHIM`/`BB_KIMI_LIVE_OUTPUT_SHIM`
+  сохранены независимыми — едут статичным argv-токеном, env ребёнка не
+  мутируется; RED-дискриминация каждого switch'а подтверждена на bridge
+  suites. Закрыты находки ревью: stderr ребёнка дренируется и форвардится
+  (старый fs-write шим дедлокнулся на полном 64 KiB pipe-буфере — RED-проба,
+  регрессионный тест 256 KiB); SIGTERM-тесты детерминированы
+  (readiness-маркер ребёнка + exit 42 во всех kill-switch конфигурациях,
+  мутационная проба подтвердила дискриминацию, tautological дизъюнкция
+  удалена); failed-write bridge-тест ассертит ровно один failed fileChange
+  (RED через kill-switch). Модули `src/busy-shim.ts`, `src/fs-write-shim.ts`,
+  `src/live-output-shim.ts` и их тесты удалены после переноса покрытия в
+  `wire-shim.test.ts` (46 тестов). Отклонение от portable-process правила
+  (raw spawn внутри self-contained программы) зафиксировано как узкое
+  исключение в AGENTS.md и [решении](decisions/wire-shim-inner-spawn.md) с
+  доказательствами по SDK 0.6.138. Поведение не изменено: весь suite,
+  typecheck, build, bridge suites на source/dist и replay зелёные.
+
+* **Rollout (br-xi4.6, v0.2.21)**: reliability-фиксы epic `br-xi4` выкачены и
+  проверены в реальном bb. Плагин `kimi-code@0.2.21` установлен из git-ветки
+  (remote-сервер; резолв `e511b92e374a`, source/dist согласованы), Kimi 2.9.0
+  на обоих подключённых хостах через официальный install-скрипт с пином
+  (reversible бэкапы, креды не тронуты). Baseline: в ветку влит существующий
+  PR #15 (scoped OAuth) — suite полностью зелёный (174 passed). Real-bb
+  сценарии (изолированные треды, нативные события): live command output без
+  дубликатов, background Agent + file, no-turn write через fs-write shim
+  (bounded turn, 0 provider/unhandled), retry progress до ответа (3 запроса
+  к double), typed failed turn без пустого успеха. Найден и исправлен
+  (TDD, commit `e511b92`) дефект: launch-title `"Launching background <type>
+  agent: …"` не матчился dialect-паттерном → background delegation теряла
+  флаг; regression через настоящий ассемблер + real-bb `background: true` на
+  thread scope. Live на установленном 2.9.0 (source и dist): conformance
+  16/16 *(пересчитано в br-xi4.9: фактически 17/17 на том же SDK)*,
+  delegation, fs-write, progress, autonomous 5/5, busy. Ограничение:
+  ~~промпт во время cron-turn'а удерживается движком без отказа (upstream,
+  `br-nut`)~~ **опровергнуто в br-xi4.9**: steer отклоняется
+  `-32600 turn.agent_busy` и видимо падает failed за секунды — см. запись
+  br-xi4.9 выше; `br-nut` закрыт. Обновлены
+  README (Compatibility matrix), SKILL.md (background/busy/cron-limit),
+  инциденты (background + busy аддендумы, новый rollout-инцидент).
+  Подробности — в
+  [rollout-инциденте](incidents/2026-12-05-kimi-rollout-real-bb-verification.md).
+
+* **Fix (br-xi4.4, file visibility)**: автономные `fs/write_text_file` без
+  открытого turn'а больше не тонут в thread-scoped `provider/unhandled` (41
+  событие в thr_n2k3j2q4y9). Живое доказательство на 2.9.0 до fix: in-turn edit
+  мержится в один fileChange, но запись фонового субагента приходит без
+  turn'а — 2.9.0 сам не чинит. Новый `src/fs-write-shim.ts` (self-contained
+  `node -e`, композиция `node -e <busy> -- node -e <fs-write> -- kimi acp`)
+  оборачивает turn-less запись в синтезированный edit tool_call с реальным
+  путём: SDK открывает bounded agent turn (quiet 5 с), мержит запись в native
+  fileChange штатным `mergeFsWriteIntoOpenToolCall` (без дубликата, реальный
+  diff), failed-запись закрывается failed fileChange. Общий роутинг launch
+  spec вынесен в `src/launch-shim.ts` (busy-shim без смены поведения). RED
+  через реальный translator+assembler (unmatched → provider/unhandled),
+  GREEN 3/3 на source и dist, 24 unit шима, live 2.9.0 source+dist,
+  conformance 16/16 на dist, replay fixture `recordings/autonomous-fs-write.ndjson`
+  + `fixtures-fs-write.test.ts` 4/4. `npm test` 130 passed (два baseline
+  scoped-OAuth из PR #15 не затронуты), typecheck/build чистые. Границы —
+  в [инциденте](incidents/2026-12-05-kimi-autonomous-fs-write-visibility.md).
+
+* **Verify (br-xi4.3)**: Kimi 2.9.0 подтверждённо чинит autonomous turns для bb —
+  живой прогон пяти сценариев через реальный plugin bridge/assembler на
+  изолированном бинаре 2.9.0 (sha256 сверен) против установленного 2.7.3.
+  2.9.0: notification-turn фоновой задачи, Stop-hook continuation и cron-turn
+  стримятся как ровно один нативный bb-turn; промпт во время них отклоняется
+  `turn.agent_busy`, busy-shim + SDK retry доставляют его ровно один раз —
+  пустых успешных turn'ов и скрытой очереди нет. 2.7.3: все пять сценариев
+  RED с сигнатурами дефектов (фильтрация turn'ов; пустой `end_turn` +
+  `provider.warning` + молчаливая очередь промпта; журнал показал, что движок
+  continuation выполнял — фильтровал ACP). Продакшн-код не менялся: SDK
+  0.6.138 agent-turns + shim из Task 2 покрывают fix. Новое:
+  `kimi-live.autonomous.test.ts` (5 live-сценариев),
+  `kimi-autonomous.bridge.test.ts` + режим `agent-turn` фейкового агента
+  (детерминированная regression в `npm test`), `kimi-live.harness.ts`
+  (`BB_KIMI_COMMAND` для busy/conformance/delegation/autonomous — минимальная
+  reusable-часть br-76r.1, сама задача не закрыта). `npm test` 103 passed
+  (два baseline-падения scoped-OAuth из PR #15 не затронуты), typecheck и
+  build чистые. Подробности и границы — в
+  [инциденте](incidents/2026-12-05-kimi-290-autonomous-turns-verified.md).
+
+* **Fix (busy turns)**: Kimi busy-отказ `-32600` + `data.code="turn.agent_busy"`
+  больше не убивает turn мгновенно. Новый `src/busy-shim.ts` — wire-нормализатор
+  на границе launch spec (`node -e` шим, self-contained для enrolled hosts):
+  переводит точную форму отказа в `-32003 session_busy`, которую запиненный SDK
+  0.6.138 умеет ждать и ретраить (bounded, input принимается один раз,
+  stop/cancel в цикле). Ambiguous голый `end_turn` не переотправляется никогда;
+  персистентный busy после 3 ретраев — видимый `provider.error` с причиной Kimi.
+  Maintenance-запросы сознательно не переписываются (health/version пробуют
+  настоящий бинарь). RED через реальный SDK bridge + фейковый ACP-агент с
+  точной формой ошибки; GREEN: 22 unit шима, 4 bridge-теста на source и
+  `dist/host.js`, живой kimi 2.7.3 (контракт-гард + трансляция через шим),
+  conformance 16/16 на dist через шим. Baseline: два scoped-OAuth падения
+  PR #15 не затронуты. Подробности — в
+  [инциденте](incidents/2026-12-05-kimi-busy-turn-agent-busy.md); upstream-кандидат
+  (dialect hook в SDK) записан там же.
+
+* **Fix (background status)**: `Agent.rawInput.run_in_background` больше не
+  теряется при ACP classification. Background delegation получает корректные
+  launch/launched labels и завершается на thread scope; omitted/false сохраняет
+  foreground semantics. Regression через настоящий delta assembler сначала
+  воспроизвёл `background=false`, затем прошёл; typecheck, build и live
+  delegation на Kimi 2.7.3/`dist/host.js` зелёные. Полный unit сохраняет два
+  не связанных с изменением scoped-OAuth baseline failure из области PR #15.
+  Скрытые autonomous turns, busy mismatch и no-turn file writes остаются в
+  epic `br-xi4`. Подробности — в
+  [инциденте](incidents/2026-12-05-kimi-background-agent-status.md).
+
+## 2026-11-28
+
+* **Fix**: scoped Kimi OAuth credentials больше не скрывают health/usage в bb.
+  Корень — `kimi-code-env-<hash>.json` вместо legacy `kimi-code.json`; добавлен
+  общий runtime-auth resolver по `kimi provider list --json`, configured usage
+  base URL, safe fallback и bounded process. RED включал второй реальный дефект —
+  JSON text процесса не парсился; GREEN: 80 unit passed, live maintenance и
+  реальные health `ready` / usage `ok`. Подробности — в
+  [инциденте](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
+
+## 2026-12-12
+
+* **Fix (#10, merge с `main`)**: ветка влита с `origin/main` (merge, без
+  rebase/force-push); `host.ts` без удалённого `handshake-fork`:
+  `withKimiInstallation` обёрнут вокруг `routeKimiLaunchesThroughWireShim`
+  внутри `mapPlanPromptMode` (shim правит только session-launch запросы).
+  CodeRabbit: статус installation теперь выбирает executable и читает его
+  версию под `acpLaunchSpec.env.PATH` (а не PATH bridge); тест
+  `officialKimiExecutablePath` ожидает `kimi.exe` на win32.
+  Проверки: typecheck, 180 passed/24 skipped, `bb plugin build`.
+
 ## 2026-11-27
 
 * **Fix (#10)**: `withKimiInstallation` больше не перехватывает installation
@@ -11,6 +276,32 @@
   получает update action). Контракт обновлён в
   [декларации провайдера](contracts/provider-declaration.md).
 
+## 2026-11-24
+
+* **Fork (v0.2.20)**: running/tip fork восстанавливается через существующий get-bb/bb#7231
+  handoff (SDK 0.6.137+): fork/close на source ACP connection и resume target в
+  новом процессе, лок включён. Плагин обновлён до SDK 0.6.138; после RED на
+  старом SDK обе fork conformance rules прошли на Kimi 2.7.3, затем declaration
+  изменена на `tip`. Historical checkpoint не заявлен: Kimi ACP не принимает
+  turnIndex. Первый implementation task адаптирован без повторной реализации
+  upstream handoff; historical остаётся следующим upstream этапом эпика. Попытка
+  использовать 0.6.157 дала `reasoningDiscovery: unknown` для пяти моделей на
+  isolated live model/list; минимальный опубликованный 0.6.138 устранил это без
+  потери fork handoff.
+
+* **Fix (v0.2.19)**: Kimi ACP больше не публикует в bb replaceable title, слепленный из
+  `<system_instructions>`. Причина подтверждена событиями трёх свежих тредов,
+  `state.json` Kimi 2.7.3 и upstream `titleFromPromptMetadataText`: title — prefix
+  полного prompt, а sanitizer v0.2.13 работал только в AI-service пути. Добавлена
+  outermost lifecycle-обёртка `suppressHarnessAgentTitlesOnBridge`: фильтрует
+  только agent-originated `thread.name` с harness prefix, сохраняя genuine titles
+  и другие дельты. RED live-тест получал исходный плохой title; GREEN — unit
+  72 passed / 12 skipped с изолированным account HOME, typecheck, build, live
+  regression на source и `dist/host.js`, 15/15 применимых conformance rules.
+  CodeRabbit follow-up: полный closing `>` в tag matcher и обязательный assert
+  terminal turn boundary в live polling; regression на longer tag сначала падает,
+  затем проходит вместе с source live test.
+  Подробности и границы — в [инциденте](incidents/2026-11-24-kimi-acp-harness-titles.md).
 
 ## 2026-11-14
 
@@ -117,3 +408,34 @@
   progress-JSON у Agent и прочих не-command тулколлов остаётся — в диалекте
   нет хука для их progress-текста, нужна точка в bb core
   (`packages/provider-bridge-acp`, `extractAcpToolCallOutputText`).
+
+* **Fix+Verify (br-xi4.5, turn progress/failures)**: Kimi 2.9.0 #5357 (failed
+  turn → JSON-RPC ошибка вместо bare end_turn) и #5417 (retry progress)
+  работают в bb через существующий SDK-путь без изменений кода — доказано
+  детерминированными тестами и живьём: typed `provider/error` + `turn/completed
+  failed` без пустого успеха; retry-статус виден текстом в turn'е до ответа
+  (SDK не advertise `session.notices`, Kimi шлёт agent_message_chunk fallback —
+  для bb это правильное состояние, `notice` упал бы в provider/unhandled).
+  #5525 (live output бегущей команды status-less `tool_call_update`) потребовал
+  новый `src/live-output-shim.ts`: SDK (0.6.138 и 0.6.231 — апгрейд не решает)
+  принимает снапшоты только со `status:"in_progress"`; шим добавляет его точно
+  в эту форму, дальше штатные `command.outputSnapshot` + `diffCumulativeText`
+  стримят output без дубликатов. Композиция: `node -e <busy> -- node -e
+  <fs-write> -- node -e <live-output> -- kimi acp`. Точные проводные формы
+  сняты с живого 2.9.0 через новый bounded OpenAI-совместимый model double
+  (`fixtures/openai-model-double.ts`, изолированный KIMI_CODE_HOME, managed-
+  аккаунт не используется, токены не тратятся). RED (нет outputDelta) → GREEN
+  3/3 детерминированных, 22 unit шима, live 2.9.0 source+dist 3/3 (retry:
+  статус до «Recovered.», 3 запроса; failure: typed error, 3 запроса при
+  max_attempts_per_step=3; live output пришёл пока команда ещё бежала),
+  replay fixture `recordings/live-command-output.ndjson` 4/4. Контраст 2.7.3:
+  все три RED (молчаливый retry, пустой успех, нет live output) — версионный
+  gate для br-xi4.6. Quota gate СОХРАНЁН: #5357-ошибки не несут recovery
+  hints, gate — единственный источник typed `rateLimited` с reset-временем.
+  `npm test` 163 passed (два baseline scoped-OAuth из PR #15 не затронуты),
+  typecheck/build чистые, bridge-наборы зелёные на dist. Real-bb daemon smoke
+  заблокирован топологией (bb-сервер remote, local-path install не читает
+  checkout; git-install требует push; 2.9.0 в демоне — scope rollout
+  br-xi4.6): заменено live-прогоном байт-идентичного dist/host.js артефакта
+  через реальный bridge-протокол. Подробности и границы — в
+  [инциденте](incidents/2026-12-05-kimi-turn-progress-and-failures.md).

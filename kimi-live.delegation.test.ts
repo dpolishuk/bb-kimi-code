@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { experimental_createBridgeJsonRpcTestHarness as createBridgeJsonRpcTestHarness } from "@get-bb/plugin-sdk/provider-bridge/testing";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
+import { kimiLaunchSpec } from "./kimi-live.harness.js";
+
 // Live integration test: a real turn that forces kimi to call its Agent tool
 // and asserts the subagent surfaces as a delegation item (not a generic tool
 // row) without argument JSON in progress. Spends model tokens, so it runs only
@@ -31,12 +33,7 @@ const OPTIONS = {
   permissionEscalation: null,
   providerOptions: {
     acpDialect: "kimi",
-    acpLaunchSpec: {
-      displayName: "Kimi Code",
-      command: process.env.BB_KIMI_COMMAND ?? "kimi",
-      args: ["acp"],
-      env: {},
-    },
+    acpLaunchSpec: kimiLaunchSpec(),
   },
 };
 

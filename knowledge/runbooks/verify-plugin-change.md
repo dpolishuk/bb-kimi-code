@@ -6,7 +6,7 @@ status: stable
 stale_after: 2027-01-20T00:00:00Z
 tags: [bb, testing, verification, tdd]
 generated: { by: kimi-code/k3, at: "2026-10-20T10:52:46Z" }
-verified: { by: kimi-code/k3, at: "2026-10-20T10:52:46Z" }
+verified: { by: kimi-code, at: "2026-12-05T23:19:00Z" }
 sources:
   - id: providers-ref
     resource: https://github.com/get-bb/bb/blob/e0f6fda5a02332bd4eb44183542a57f34f3263d7/plugins/bb-guide/skills/bb-plugin-authoring/references/providers.md
@@ -76,6 +76,47 @@ BB_KIMI_HOST_ENTRY=./dist/host.js BB_KIMI_LIVE=1 \
 
 Первый тест дополнительно отклоняет argument JSON в `item.progress`; второй
 проверяет именно результат `bb plugin build`, а не исходный `host.ts`.
+
+`BB_KIMI_COMMAND` обслуживается общим `kimi-live.harness.ts` и действует в
+`kimi-live.autonomous`, `kimi-live.busy`, `kimi-live.conformance`,
+`kimi-live.delegation`, `kimi-live.fs-write` и `kimi-live.progress`. Каждый
+прогон печатает фактическую версию бинаря. Версионное сравнение
+autonomous-turns (#5447/#5586: 2.9.0 — зелёный, 2.7.3 — дефектные
+RED-сигнатуры); 2.7.3 пинится отдельным бинарём (после rollout'а
+`/usr/local/bin/kimi` — это 2.9.0, сравнение с ним сравнивало бы 2.9.0 с
+собой), версия каждого бинаря проверяется до прогона:
+
+```
+/root/.kimi-code/bin/kimi-2.7.3.backup --version   # ожидается 2.7.3
+/usr/local/bin/kimi --version                      # ожидается 2.9.0
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/root/.kimi-code/bin/kimi-2.7.3.backup \
+  npx vitest run kimi-live.autonomous.test.ts
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/usr/local/bin/kimi \
+  npx vitest run kimi-live.autonomous.test.ts
+```
+
+Без живого kimi ту же механику (agent-started turn как один bb-turn,
+busy-retry промпта внутри него) покрывает `kimi-autonomous.bridge.test.ts`
+на фейковом ACP-агенте в обычном `npm test`.
+
+Прогресс и сбои turn'ов (#5357/#5417/#5525) проверяются против локального
+OpenAI-совместимого model double (`fixtures/openai-model-double.ts`,
+изолированный `KIMI_CODE_HOME` с фейковым провайдером — токены managed-
+аккаунта не тратятся): typed failed turn, видимый retry-статус и live output
+бегущей команды, на source и dist:
+
+```
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/usr/local/bin/kimi \
+  npx vitest run kimi-live.progress.test.ts
+BB_KIMI_LIVE=1 BB_KIMI_COMMAND=/usr/local/bin/kimi \
+  BB_KIMI_HOST_ENTRY=./dist/host.js npx vitest run kimi-live.progress.test.ts
+```
+
+Детерминированный уровень без живого kimi — `kimi-progress.bridge.test.ts`
+(режимы `fail-turn` / `retry-progress` / `live-output` фейкового агента) и
+`wire-shim.test.ts` (консолидированный нормализатор: live-output, fs-write,
+busy трансформации + lifecycle) в обычном `npm test`; replay —
+`fixtures-progress.test.ts` по `recordings/live-command-output.ndjson`.
 
 ## 4. Record/replay паритет (для bridge с реальным провайдером)
 

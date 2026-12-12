@@ -65,7 +65,14 @@ icons/kimi.svg: многоцветный тайл схлопывался в пу
 status без `providerId` и с `acpLaunchSpec.args: 42` возвращал успешный
 статус).
 
-Текущая версия читается из launch command через SDK helpers, а latest —
+Executable выбирается в том же окружении, с которым идёт launch. Если
+`acpLaunchSpec.env.PATH` задан, `command` ищется только в нём
+(`resolveExecutableInPath`), а версия читается у найденного файла; PATH
+bridge-процесса не авторитетен — если launch PATH не видит CLI, статус
+`installed: false`. Публичные SDK helpers принимают только `command`, поэтому
+без `env.PATH` используются они (launch тогда наследует окружение bridge).
+
+Текущая версия читается через SDK helpers, а latest —
 из `https://code.kimi.com/kimi-code/latest` с 5-минутным кэшем. При
 недоступном канале latest равен `null`, остальные maintenance-данные
 сохраняются. Update предлагается только если резолвнутый executable —
