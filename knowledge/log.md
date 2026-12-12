@@ -32,6 +32,7 @@
   восстановление после конкурентной ротации. Новый контракт
   [kimi-oauth-refresh](contracts/kimi-oauth-refresh.md) (draft: живой refresh
   не проверен). Вероятно, объясняет `expired` на Mac mini из записи 2026-12-06.
+* **#6 Glob/Grep presentation**: live-проверка на kimi 2.10.0 показала, что SDK 0.6.271 обновляет строки Read/Bash, но Glob/Grep закрывает как fileRead корня поиска; dialect теперь показывает Glob/Grep как search с паттерном. См. [инцидент](incidents/2026-12-12-kimi-glob-grep-presentation.md) (черновик).
 
 ## 2026-12-06
 

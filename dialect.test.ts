@@ -683,3 +683,108 @@ describe("the kimi ACP dialect subagent classification", () => {
     expect(agent?.presentation?.detail).toBe("coder");
   });
 });
+
+// #6: kimi announces Glob/Grep as ACP kind "read" with the bare tool name as
+// title, then an in_progress update carries rawInput and a descriptive title
+// ("Searching <pattern>" / "Searching for '<pattern>' in <path>"). kimi also
+// lists the search root in `locations`, so the SDK classifies the call as a
+// fileRead of that directory and the row shows the directory name instead of
+// the pattern. Live-captured on kimi 2.10.0, 2026-12-12.
+describe("the kimi ACP dialect Glob/Grep presentation (#6)", () => {
+  it("presents a Glob call as a path search titled with its pattern", () => {
+    const classified = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:call_glob",
+      title: "Searching **/*.txt",
+      kind: "read",
+      status: "in_progress",
+      locations: [{ path: "/work/project" }],
+      rawInput: { pattern: "**/*.txt", path: "/work/project" },
+    });
+    expect(classified?.item).toEqual({
+      type: "search",
+      mode: "path",
+      query: "**/*.txt",
+      path: "/work/project",
+    });
+    expect(classified?.presentation).toEqual({
+      label: { pending: "Finding files", completed: "Found files" },
+      icon: { glyph: "FolderOpen" },
+      title: "**/*.txt",
+      detail: "/work/project",
+    });
+  });
+
+  it("presents a Grep call as a content search titled with its pattern", () => {
+    const classified = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:call_grep",
+      title: "Searching for 'needle' in /work/project",
+      kind: "read",
+      status: "in_progress",
+      locations: [{ path: "/work/project" }],
+      rawInput: { pattern: "needle", path: "/work/project", glob: "*.ts" },
+    });
+    expect(classified?.item).toEqual({
+      type: "search",
+      mode: "content",
+      query: "needle",
+      path: "/work/project",
+    });
+    expect(classified?.presentation).toEqual({
+      label: { pending: "Searching files", completed: "Searched files" },
+      icon: { glyph: "Search" },
+      title: "needle",
+      detail: "*.ts in /work/project",
+    });
+  });
+
+  it("keeps the Glob/Grep identity from the opening title when rawInput is present", () => {
+    const glob = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:call_glob2",
+      title: "Glob",
+      kind: "read",
+      status: "completed",
+      rawInput: { pattern: "**/*.md" },
+    });
+    expect(glob?.item).toEqual({ type: "search", mode: "path", query: "**/*.md" });
+    expect(glob?.presentation?.title).toBe("**/*.md");
+    expect(glob?.presentation?.detail).toBeUndefined();
+    const grep = kimiAcpDialect.classifyToolCall?.({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "0:call_grep2",
+      title: "Grep",
+      kind: "read",
+      status: "completed",
+      rawInput: { pattern: "needle" },
+    });
+    expect(grep?.item).toEqual({ type: "search", mode: "content", query: "needle" });
+  });
+
+  it("leaves Glob/Grep to the SDK before the arguments arrive", () => {
+    expect(
+      kimiAcpDialect.classifyToolCall?.({
+        sessionUpdate: "tool_call",
+        toolCallId: "0:call_glob3",
+        title: "Glob",
+        kind: "read",
+        status: "pending",
+      }),
+    ).toBeUndefined();
+  });
+
+  it("does not reclassify Read calls", () => {
+    expect(
+      kimiAcpDialect.classifyToolCall?.({
+        sessionUpdate: "tool_call_update",
+        toolCallId: "0:call_read",
+        title: "Reading /work/project/a.txt",
+        kind: "read",
+        status: "in_progress",
+        locations: [{ path: "/work/project/a.txt" }],
+        rawInput: { path: "/work/project/a.txt" },
+      }),
+    ).toBeUndefined();
+  });
+});
