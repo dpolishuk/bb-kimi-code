@@ -16,6 +16,14 @@
   существующими директориями, если хост его не прислал. Инцидент
   [2026-12-12-kimi-worktree-additional-directories](incidents/2026-12-12-kimi-worktree-additional-directories.md);
   живая проверка не выполнялась.
+* **Fix (#10, merge с `main`)**: ветка влита с `origin/main` (merge, без
+  rebase/force-push); `host.ts` без удалённого `handshake-fork`:
+  `withKimiInstallation` обёрнут вокруг `routeKimiLaunchesThroughWireShim`
+  внутри `mapPlanPromptMode` (shim правит только session-launch запросы).
+  CodeRabbit: статус installation теперь выбирает executable и читает его
+  версию под `acpLaunchSpec.env.PATH` (а не PATH bridge); тест
+  `officialKimiExecutablePath` ожидает `kimi.exe` на win32.
+  Проверки: typecheck, 180 passed/24 skipped, `bb plugin build`.
 
 ## 2026-12-06
 
@@ -271,6 +279,17 @@
   реальные health `ready` / usage `ok`. Подробности — в
   [инциденте](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
 
+## 2026-11-27
+
+* **Fix (#10)**: `withKimiInstallation` больше не перехватывает installation
+  status/run по одному валидному `command`. Полный запрос проверяется Zod-
+  контрактами SDK; мусорные params отвечают `INVALID_PARAMS (-32602)`.
+  Официальный installer предлагается как update только для бинаря из
+  `~/.kimi-code/bin` (realpath), а не для shadowed Homebrew `kimi`.
+  RED/GREEN: тесты в `installation.test.ts` (invalid params; Homebrew не
+  получает update action). Контракт обновлён в
+  [декларации провайдера](contracts/provider-declaration.md).
+
 ## 2026-11-24
 
 * **Fork (v0.2.20)**: running/tip fork восстанавливается через существующий get-bb/bb#7231
@@ -297,6 +316,17 @@
   terminal turn boundary в live polling; regression на longer tag сначала падает,
   затем проходит вместе с source live test.
   Подробности и границы — в [инциденте](incidents/2026-11-24-kimi-acp-harness-titles.md).
+
+## 2026-11-14
+
+* **Feature (#3)**: maintenance теперь сообщает `latestVersion` и
+  `needsUpdate`, а Updates может запустить официальный installer. Async
+  `withKimiInstallation` перехватывает installation status/run, читает версию
+  из launch command и кэширует `/kimi-code/latest` на 5 минут. Канал installer
+  не смешивается с npm `latest`, потому что их версии могут расходиться.
+  RED: отсутствовал `src/kimi-installation.js`; GREEN: 5 focused tests,
+  полный набор 75 passed/11 live skipped, live maintenance, typecheck и build.
+  Контракт добавлен в [декларацию провайдера](contracts/provider-declaration.md).
 
 ## 2026-11-09
 

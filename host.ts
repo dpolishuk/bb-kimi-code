@@ -3,6 +3,7 @@ import { experimental_acpProviderBridge as acpProviderBridge, experimental_regis
 import { keepOnlyExistingAdditionalDirectories } from "./src/additional-directories.js";
 import { suppressHarnessAgentTitlesOnBridge } from "./src/agent-title-filter.js";
 import { kimiAcpDialect } from "./src/dialect.js";
+import { withKimiInstallation } from "./src/kimi-installation.js";
 import { mapPlanPromptMode } from "./src/prompt-mode.js";
 import { gateQuotaExhaustedTurns } from "./src/quota-gate.js";
 import { routeKimiLaunchesThroughWireShim } from "./src/wire-shim.js";
@@ -61,17 +62,24 @@ registerAcpDialect(kimiAcpDialect);
 // existing directories among those roots when the host omits it (bb >= 0.52.0
 // sends it, get-bb/bb#8612); write roots stay intact.
 //
+// `withKimiInstallation` sits just inside the plan-mode mapper and outside the
+// wire shim: it answers provider/installation/status|run itself and passes every
+// other request through; the shim only rewrites session-launch requests, so the
+// two never touch the same lines.
+//
 // The outermost filter drops Kimi's replaceable agent title when it comes
 // from BB's harness-instruction prefix. BB then keeps its generated title or
 // user-prompt fallback; genuine Kimi-generated titles pass through unchanged.
 export const experimental_providerBridge = suppressHarnessAgentTitlesOnBridge(
   gateQuotaExhaustedTurns(
     mapPlanPromptMode(
-      routeKimiLaunchesThroughWireShim(keepOnlyExistingAdditionalDirectories(acpProviderBridge), {
-        busy: process.env.BB_KIMI_BUSY_SHIM !== "0",
-        fsWrite: process.env.BB_KIMI_FS_WRITE_SHIM !== "0",
-        liveOutput: process.env.BB_KIMI_LIVE_OUTPUT_SHIM !== "0",
-      }),
+      withKimiInstallation(
+        routeKimiLaunchesThroughWireShim(keepOnlyExistingAdditionalDirectories(acpProviderBridge), {
+          busy: process.env.BB_KIMI_BUSY_SHIM !== "0",
+          fsWrite: process.env.BB_KIMI_FS_WRITE_SHIM !== "0",
+          liveOutput: process.env.BB_KIMI_LIVE_OUTPUT_SHIM !== "0",
+        }),
+      ),
     ),
     { enabled: process.env.BB_KIMI_QUOTA_GATE !== "0" },
   ),
