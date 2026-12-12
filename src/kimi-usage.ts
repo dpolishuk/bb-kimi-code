@@ -1,7 +1,14 @@
-import { readFile } from "node:fs/promises";
-
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
 
+import {
+  accessTokenOf,
+  isExpired,
+  needsRefresh,
+  parseCredentials,
+  readCredentialsFile,
+  refreshKimiAccessToken,
+  refreshTokenOf,
+} from "./kimi-oauth-refresh.js";
 import {
   resolveKimiRuntimeAuth,
   type KimiRuntimeAuth,
@@ -11,73 +18,93 @@ interface UsageOptions {
   fetchImpl?: typeof fetch;
   credentials?: string;
   runtimeAuth?: KimiRuntimeAuth;
+  now?: () => number;
 }
 
 type UsagePayload = Extract<ProviderUsageResult, { supported: true }>["usage"];
 type UsageWindow = Extract<UsagePayload, { status: "ok" }>["windows"][number];
 
+const EXPIRED: ProviderUsageResult = { supported: true, usage: { status: "expired" } };
+
+// Kimi access tokens live 15 minutes and the CLI refreshes them only while it
+// runs (issue #11). The probe therefore refreshes an expiring token itself,
+// and after a 401/403 refreshes once and retries once — never more.
 export async function readKimiUsage(options: UsageOptions = {}): Promise<ProviderUsageResult> {
   const fetchImpl = options.fetchImpl ?? fetch;
+  const now = options.now ?? Date.now;
   const runtimeAuth = options.runtimeAuth ?? (await resolveKimiRuntimeAuth());
-  const credentials = options.credentials ?? (await readCredentialsFile(runtimeAuth.credentialPath));
-  const token = readAccessToken(credentials);
-  if (token === undefined) {
+  const credentials = parseCredentials(
+    options.credentials ?? (await readCredentialsFile(runtimeAuth.credentialPath)),
+  );
+  let token = accessTokenOf(credentials);
+  if (credentials === undefined || token === undefined) {
     return { supported: true, usage: { status: "unauthenticated" } };
   }
-
-  let response: Response;
-  try {
-    response = await fetchImpl(runtimeAuth.usageUrl, {
-      headers: { authorization: `Bearer ${token}` },
+  const canRefresh = refreshTokenOf(credentials) !== undefined;
+  const refresh = (staleAccessToken: string, force: boolean) =>
+    refreshKimiAccessToken({
+      credentialPath: runtimeAuth.credentialPath,
+      ...(runtimeAuth.oauthHost === undefined ? {} : { oauthHost: runtimeAuth.oauthHost }),
+      fetchImpl,
+      now,
+      staleAccessToken,
+      force,
     });
-  } catch (error) {
-    return {
-      supported: true,
-      usage: {
-        accountEmail: null,
-        planLabel: null,
-        status: "error",
-        message: error instanceof Error ? error.message : String(error),
-      },
-    };
+
+  let refreshed = false;
+  if (canRefresh && needsRefresh(credentials, now())) {
+    const outcome = await refresh(token, false);
+    if (outcome.kind === "refreshed") {
+      token = outcome.accessToken;
+      refreshed = true;
+    } else if (outcome.kind === "unauthorized") {
+      return EXPIRED;
+    } else if (isExpired(credentials, now())) {
+      return errorUsage(outcome.message);
+    }
+    // A transient failure while the old token still has minutes left: use it.
   }
-  if (response.status === 401 || response.status === 403) {
-    return { supported: true, usage: { status: "expired" } };
+
+  let response = await probe(fetchImpl, runtimeAuth.usageUrl, token);
+  if (isRejected(response) && canRefresh && !refreshed) {
+    const outcome = await refresh(token, true);
+    if (outcome.kind === "unauthorized") return EXPIRED;
+    if (outcome.kind === "failed") return errorUsage(outcome.message);
+    response = await probe(fetchImpl, runtimeAuth.usageUrl, outcome.accessToken);
   }
+  if (response instanceof Error) return errorUsage(response.message);
+  if (isRejected(response)) return EXPIRED;
   if (!response.ok) {
-    return {
-      supported: true,
-      usage: {
-        accountEmail: null,
-        planLabel: null,
-        status: "error",
-        message: `usage endpoint returned HTTP ${response.status}`,
-      },
-    };
+    return errorUsage(`usage endpoint returned HTTP ${response.status}`);
   }
 
   const payload = (await response.json()) as unknown;
   return { supported: true, usage: mapQuota(payload) };
 }
 
-async function readCredentialsFile(credentialPath: string): Promise<string | undefined> {
+async function probe(
+  fetchImpl: typeof fetch,
+  usageUrl: string,
+  token: string,
+): Promise<Response | Error> {
   try {
-    return await readFile(credentialPath, "utf8");
-  } catch {
-    return undefined;
+    return await fetchImpl(usageUrl, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+  } catch (error) {
+    return error instanceof Error ? error : new Error(String(error));
   }
 }
 
-function readAccessToken(credentials: string | undefined): string | undefined {
-  if (credentials === undefined) return undefined;
-  try {
-    const parsed = JSON.parse(credentials) as { access_token?: unknown };
-    return typeof parsed.access_token === "string" && parsed.access_token.length > 0
-      ? parsed.access_token
-      : undefined;
-  } catch {
-    return undefined;
-  }
+function isRejected(response: Response | Error): boolean {
+  return !(response instanceof Error) && (response.status === 401 || response.status === 403);
+}
+
+function errorUsage(message: string): ProviderUsageResult {
+  return {
+    supported: true,
+    usage: { accountEmail: null, planLabel: null, status: "error", message },
+  };
 }
 
 function mapQuota(payload: unknown): UsagePayload {

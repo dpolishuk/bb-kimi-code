@@ -13,6 +13,9 @@ it("imports only the public SDK, npm packages, and node builtins", () => {
         // build that publishes provider commands and session options (checked
         // against SDK 0.6.49 and 0.6.54). Re-evaluate on SDK upgrades.
         /^@get-bb\/plugin-sdk\/provider-bridge\/acp-next$/,
+        // npm runtime dependency: the same cross-process lock the Kimi CLI
+        // takes around OAuth refresh (src/kimi-oauth-refresh.ts, issue #11).
+        /^proper-lockfile$/,
       ],
     },
   );

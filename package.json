@@ -29,12 +29,14 @@
     "build": "bb plugin build"
   },
   "dependencies": {
-    "@get-bb/plugin-sdk": "0.6.138",
+    "@get-bb/plugin-sdk": "0.6.271",
+    "proper-lockfile": "^4.1.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.12",
     "@types/node": "^22.0.0",
+    "@types/proper-lockfile": "^4.1.4",
     "bb-app": "0.46.1",
     "better-sqlite3": ">=12",
     "cron-parser": "^5.5.0",

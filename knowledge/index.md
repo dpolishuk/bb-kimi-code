@@ -22,15 +22,21 @@ okf_version: "0.2"
 
 # Контракты
 
+* [Поддержка возможностей Kimi Code CLI](contracts/kimi-code-feature-support.md) — снимок матрицы для CLI 2.5.0–2.7.3 и plugin 0.2.20 (Kimi 2.8–2.10 и plugin 0.2.21 отдельно не перепроверялись): live-подтверждённые функции, прозрачные Kimi-side изменения, ограничения и непроверенные области.
 * [Декларация провайдера](contracts/provider-declaration.md) — контракт `bb.providers.register`: capabilities, модели, env, extension kinds.
 * [Протокол provider bridge](contracts/provider-bridge-protocol.md) — инварианты JSON-RPC моста: грамматика дельт v3, жизненный цикл turn/item, recovery hints.
 * [Provider usage panel](contracts/provider-usage-panel.md) — отличие `provider/usage` от федеративного `provider-usage.v1`, поток через enrolled hosts и lifecycle кэша.
+* [Обновление Kimi OAuth-токена для usage](contracts/kimi-oauth-refresh.md) — draft: endpoint/client_id/lock/атомарная запись по исходникам Kimi CLI, превентивный refresh и один retry после 401/403 (issue #11).
 
 # Ранбуки
 
 * [Проверка изменений плагина](runbooks/verify-plugin-change.md) — как проверять изменения: TDD-цикл, conformance kit, record/replay, команды `bb plugin`.
 
 # Инциденты
+
+* [Kimi-треды в managed worktree падали на workspace.additional_dir (.git/packed-refs)](incidents/2026-12-12-kimi-worktree-additional-directories.md) — #19: хост до bb 0.52.0 присылает Git-метаданные только как write roots, SDK пересылает их как additionalDirectories; плагин заполняет additionalDirectories существующими директориями; живая проверка не выполнена (draft).
+
+* [Wire-шим не запускался в bb desktop: process.execPath — Electron без ELECTRON_RUN_AS_NODE](incidents/2026-12-12-kimi-electron-run-as-node.md) — v0.2.21: агент падал с «exited (code 0)» до ACP-handshake (#18); fix: ELECTRON_RUN_AS_NODE=1 в spec.env под Electron; живая проверка в desktop ещё не выполнена (draft).
 
 * [Rollout v0.2.21 — reliability-фиксы проверены в реальном bb на Kimi 2.9.0](incidents/2026-12-05-kimi-rollout-real-bb-verification.md) — установка из git-ветки на оба хоста (2.9.0, reversible), real-bb сценарии (live output, background/file, no-turn write, retry, failed turn) зелёные; найден и исправлен background launch-title дефект; cron-steer отклоняется `-32600 turn.agent_busy` и видимо падает failed за секунды (первичный «hold» нарратив опровергнут в br-xi4.9, br-nut закрыт).
 

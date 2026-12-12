@@ -16,6 +16,9 @@ const PROVIDER_LIST_MAX_BYTES = 1_000_000;
 export interface KimiRuntimeAuth {
   credentialPath: string;
   usageUrl: string;
+  // OAuth host persisted on the managed provider (`oauth.oauthHost`); absent
+  // means the CLI default (env override or https://auth.kimi.com).
+  oauthHost?: string;
 }
 
 interface ResolveOptions {
@@ -106,9 +109,11 @@ export function createKimiRuntimeAuthResolver(
           return fallback;
         }
         const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
+        const oauthHost = normalizeBaseUrl(oauth.oauthHost);
         return {
           credentialPath: join(home, ".kimi-code", "credentials", `${keyName}.json`),
           usageUrl: `${baseUrl}/usages`,
+          ...(oauthHost === undefined ? {} : { oauthHost }),
         };
       } catch {
         return fallback;
