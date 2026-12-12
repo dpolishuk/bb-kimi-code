@@ -10,6 +10,12 @@
 * **SDK 0.6.138 → 0.6.271** (#19, на основе PR #20): в dialect.test.ts передаётся
   обязательный контекст в maintenance hooks, `presentation` стал optional;
   `tsc --noEmit`, vitest и `bb plugin build` зелёные. Версия плагина не менялась.
+* **Worktree roots (#19, CodeRabbit на PR #21)**: bump SDK один не чинит хосты bb < 0.52.0 —
+  они шлют `.git/packed-refs` только в `additionalWorkspaceWriteRoots`, а SDK 0.6.271 откатывается на них
+  для ACP `additionalDirectories`. `src/additional-directories.ts` заполняет `additionalDirectories`
+  существующими директориями, если хост его не прислал. Инцидент
+  [2026-12-12-kimi-worktree-additional-directories](incidents/2026-12-12-kimi-worktree-additional-directories.md);
+  живая проверка не выполнялась.
 
 ## 2026-12-06
 

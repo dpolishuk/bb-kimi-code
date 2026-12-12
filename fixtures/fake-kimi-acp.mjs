@@ -52,6 +52,9 @@
 // tests can count how many prompts actually reached the agent. Every
 // fs/write_text_file response (result or error) appends one JSON line to
 // FAKE_KIMI_FS_WRITE_LOG (when set) so tests can assert the client's answer.
+// FAKE_KIMI_SESSION_NEW_LOG (when set) makes the agent advertise
+// sessionCapabilities.additionalDirectories like real Kimi and append the
+// params of every session/new as one JSON line.
 import { appendFileSync } from "node:fs";
 
 const BUSY_ERROR = {
@@ -70,6 +73,7 @@ const fsWriteDelayMs = Number.parseInt(process.env.FAKE_KIMI_FS_WRITE_DELAY_MS ?
 const fsWritePath = process.env.FAKE_KIMI_FS_WRITE_PATH ?? "";
 const fsWriteContent = process.env.FAKE_KIMI_FS_WRITE_CONTENT ?? "written by fake kimi\n";
 const fsWriteLog = process.env.FAKE_KIMI_FS_WRITE_LOG;
+const sessionNewLog = process.env.FAKE_KIMI_SESSION_NEW_LOG;
 const liveOutputDelayMs = Number.parseInt(process.env.FAKE_KIMI_LIVE_OUTPUT_DELAY_MS ?? "150", 10);
 const liveOutputFirst = process.env.FAKE_KIMI_LIVE_OUTPUT_FIRST ?? "ready\n";
 const liveOutputSecond = process.env.FAKE_KIMI_LIVE_OUTPUT_SECOND ?? "ready\nstill running\n";
@@ -307,7 +311,7 @@ function handleRequest(request) {
           agentCapabilities: {
             promptCapabilities: {},
             mcpCapabilities: {},
-            sessionCapabilities: {},
+            sessionCapabilities: sessionNewLog ? { additionalDirectories: {} } : {},
           },
           agentInfo: { name: "fake-kimi", title: "Fake Kimi", version: "0.0.0" },
           authMethods: [],
@@ -315,6 +319,9 @@ function handleRequest(request) {
       });
       return;
     case "session/new":
+      if (sessionNewLog) {
+        appendFileSync(sessionNewLog, JSON.stringify(request.params) + "\n");
+      }
       send({ jsonrpc: "2.0", id: request.id, result: { sessionId } });
       return;
     case "session/prompt":
