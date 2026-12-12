@@ -5,7 +5,7 @@ description: Почему провайдер Kimi Code — это реэкспо
 status: stable
 tags: [bb, kimi, acp, decision]
 generated: { by: kimi-code/k3, at: "2026-10-20T19:36:38Z" }
-verified: { by: kimi-code/k3, at: "2026-10-20T19:36:38Z" }
+verified: { by: kimi-code, at: "2026-12-05T23:19:00Z" }
 sources:
   - id: kimi-readme
     resource: https://github.com/MoonshotAI/kimi-code
@@ -85,7 +85,7 @@ SDK зафиксирован в `host.ts`.
 
 Поддержано и live-проверено против `kimi acp` 2.2.0:
 
-- треды/turn'ы, resume, fork — conformance 16/16;
+- треды/turn'ы, resume, fork — conformance 17/17;
 - каталог моделей и уровни thinking из `configOptions`; лестница декларации
   включает `medium` (дефолт bb при создании треда), который bridge не мапит
   на значение kimi — kimi остаётся на своём текущем уровне (дефолт high),
@@ -285,7 +285,7 @@ ACP-инструментов не содержат. Что изменилось 
   remote environments SSH/Docker (phase 1), merge skills across workspace
   directories — пока без ACP-поверхности.
 
-## Актуальная матрица поддержки (2026-11-24)
+## Матрица поддержки CLI 2.5.0–2.7.3 (снимок 2026-11-24)
 
 Поддержка стабильных CLI 2.5.0–2.7.3 вынесена в отдельный документ:
 [Поддержка возможностей Kimi Code CLI](../contracts/kimi-code-feature-support.md).

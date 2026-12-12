@@ -67,9 +67,9 @@ bb-native UI автоматически.[^acp-reference]
 - **Смена `/model` и `/effort` во время работы агента** — модель и thinking можно
   выбрать через bb, но применение выбора именно во время активного turn на
   2.7.3 **не проверено**. В Kimi изменение действует со следующего turn.[^changelog]
-- **Skills из primary и дополнительных каталогов** — **поддержано** на уровне
-  ACP/native skill roots и `additionalDirectories`; конфликт имён решает Kimi.
-  Отдельный multi-directory live-тест не выполнялся.
+- **Skills из primary и дополнительных каталогов** — **не проверено**: путь через
+  ACP/native skill roots и `additionalDirectories` ожидается по контракту, конфликт
+  имён решает Kimi, но отдельный multi-directory live-тест не выполнялся.
 - **SSH, Docker и custom-command environments** — **нет** как интеграция с этим
   Kimi API. Вместо него bb использует собственные environments/enrolled hosts.
 - **Workspace trust и permission rules** — **прозрачно** на стороне Kimi;

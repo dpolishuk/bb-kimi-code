@@ -7,14 +7,18 @@ import { readKimiUsage } from "./kimi-usage.js";
 
 // kimi emits its Agent and AgentSwarm tools over ACP as kind "other" with the
 // tool name in the title: "Agent" / "AgentSwarm" at open, then "Launching
-// <type> agent: <description>" / "Launching agent swarm: <description>" on the
-// in_progress update whose rawInput carries { prompt, description } /
-// { description, prompt_template, items } (live recordings 2026-10-23/24,
-// kimi-live.delegation.test.ts and kimi-live.swarm.test.ts). kimi sends no
-// _meta tool identity, so the title is the only identity signal.
+// <type> agent: <description>" for foreground or "Launching background <type>
+// agent: <description>" for run_in_background launches (binary-verified
+// 2026-12-05 on 2.7.3 and 2.9.0: the prefix is "Launching background" when
+// args.run_in_background === true) / "Launching agent swarm: <description>" on
+// the in_progress update whose rawInput carries { prompt, description,
+// run_in_background } / { description, prompt_template, items } (live recordings
+// 2026-10-23/24, kimi-live.delegation.test.ts and kimi-live.swarm.test.ts;
+// background launch title live-captured 2026-12-05 on kimi 2.9.0).
+// kimi sends no _meta tool identity, so the title is the only identity signal.
 const KIMI_AGENT_OPEN_TITLE = "Agent";
 const KIMI_SWARM_OPEN_TITLE = "AgentSwarm";
-const KIMI_AGENT_LAUNCH_TITLE = /^Launching (\w+) agent: (.+)$/;
+const KIMI_AGENT_LAUNCH_TITLE = /^Launching (?:background )?(\w+) agent: (.+)$/;
 const KIMI_SWARM_LAUNCH_TITLE = /^Launching agent swarm: (.+)$/;
 
 function readRawInputField(rawInput: unknown, field: string): unknown {
@@ -106,15 +110,19 @@ function classifyKimiAgentToolCall(
       },
     };
   }
+  const background =
+    readRawInputField(event.rawInput, "run_in_background") === true;
   return {
     item: {
       type: "delegation",
       childRef: event.toolCallId,
       label,
-      background: false,
+      background,
     },
     presentation: {
-      label: { pending: "Running subagent", completed: "Subagent finished" },
+      label: background
+        ? { pending: "Launching subagent", completed: "Launched subagent" }
+        : { pending: "Running subagent", completed: "Subagent finished" },
       icon: { glyph: "UserRound" },
       title: label,
       ...(detail === undefined ? {} : { detail }),
