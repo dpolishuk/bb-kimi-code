@@ -1,5 +1,13 @@
 # Directory Update Log
 
+## 2026-12-12
+
+* **Fix #18 (draft)**: `rewriteLaunchSpec` добавляет `ELECTRON_RUN_AS_NODE=1` в
+  `spec.env`, когда плагин работает под Electron (bb desktop), иначе
+  `process.execPath -e` стартует приложение вместо шима. Добавлен инцидент
+  [2026-12-12-kimi-electron-run-as-node](incidents/2026-12-12-kimi-electron-run-as-node.md);
+  живая проверка в bb desktop не выполнялась.
+
 ## 2026-12-06
 
 * **Release v0.2.21 опубликован и переведён на semver-канал**: PR #17 влит в
