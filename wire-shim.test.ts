@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { KIMI_WIRE_SHIM_PROGRAM, routeKimiLaunchesThroughWireShim } from "./src/wire-shim.js";
 
@@ -900,6 +900,76 @@ describe("routeKimiLaunchesThroughWireShim", () => {
       expect(spec.displayName).toBe("Kimi Code");
     },
   );
+
+  describe("under the bb desktop (Electron) runtime", () => {
+    // In the desktop app process.execPath is the Electron launcher, which
+    // ignores \`-e\` and starts the app unless ELECTRON_RUN_AS_NODE=1 is set
+    // in the child's environment (issue #18).
+    const versions = process.versions as Record<string, string | undefined>;
+    let hadElectron = false;
+    let originalElectron: string | undefined;
+
+    beforeEach(() => {
+      hadElectron = Object.prototype.hasOwnProperty.call(versions, "electron");
+      originalElectron = versions.electron;
+    });
+
+    afterEach(() => {
+      if (hadElectron) {
+        Object.defineProperty(versions, "electron", { value: originalElectron, configurable: true });
+      } else {
+        delete versions.electron;
+      }
+    });
+
+    function setElectron(value: string | undefined): void {
+      if (value === undefined) {
+        delete versions.electron;
+        return;
+      }
+      Object.defineProperty(versions, "electron", { value, configurable: true, enumerable: true });
+    }
+
+    it("adds ELECTRON_RUN_AS_NODE=1 to the spec env and keeps the other env entries", () => {
+      setElectron("44.10.2");
+      const wrapped = routeKimiLaunchesThroughWireShim(inner);
+      wrapped.handleLine(sessionLine("thread/start", launchSpec({ env: { KIMI_FLAG: "1" } })));
+
+      expect(forwardedSpec().env).toEqual({ KIMI_FLAG: "1", ELECTRON_RUN_AS_NODE: "1" });
+    });
+
+    it("creates the spec env when the launch spec carries none, without copying process.env", () => {
+      setElectron("44.10.2");
+      const wrapped = routeKimiLaunchesThroughWireShim(inner);
+      const { env: _env, ...specWithoutEnv } = launchSpec();
+      wrapped.handleLine(sessionLine("thread/start", specWithoutEnv));
+
+      expect(forwardedSpec().env).toEqual({ ELECTRON_RUN_AS_NODE: "1" });
+    });
+
+    it("does not add ELECTRON_RUN_AS_NODE under plain Node", () => {
+      setElectron(undefined);
+      const wrapped = routeKimiLaunchesThroughWireShim(inner);
+      wrapped.handleLine(sessionLine("thread/start", launchSpec({ env: { KIMI_FLAG: "1" } })));
+      expect(forwardedSpec().env).toEqual({ KIMI_FLAG: "1" });
+
+      innerLines.length = 0;
+      const { env: _env, ...specWithoutEnv } = launchSpec();
+      wrapped.handleLine(sessionLine("thread/start", specWithoutEnv));
+      expect(forwardedSpec()).not.toHaveProperty("env");
+    });
+
+    it("leaves launch specs that are not rewritten untouched", () => {
+      setElectron("44.10.2");
+      const wrapped = routeKimiLaunchesThroughWireShim(inner);
+      const line = sessionLine(
+        "thread/start",
+        launchSpec({ modelCli: { listArgs: ["models"], primaryModels: [] } }),
+      );
+      wrapped.handleLine(line);
+      expect(innerLines).toEqual([line]);
+    });
+  });
 
   it.each([
     [{ busy: false }, "busy=0,fs-write=1,live-output=1"],

@@ -2,6 +2,20 @@
 
 ## 2026-12-12
 
+* **Fix #18 (draft)**: `rewriteLaunchSpec` добавляет `ELECTRON_RUN_AS_NODE=1` в
+  `spec.env`, когда плагин работает под Electron (bb desktop), иначе
+  `process.execPath -e` стартует приложение вместо шима. Добавлен инцидент
+  [2026-12-12-kimi-electron-run-as-node](incidents/2026-12-12-kimi-electron-run-as-node.md);
+  живая проверка в bb desktop не выполнялась.
+* **SDK 0.6.138 → 0.6.271** (#19, на основе PR #20): в dialect.test.ts передаётся
+  обязательный контекст в maintenance hooks, `presentation` стал optional;
+  `tsc --noEmit`, vitest и `bb plugin build` зелёные. Версия плагина не менялась.
+* **Worktree roots (#19, CodeRabbit на PR #21)**: bump SDK один не чинит хосты bb < 0.52.0 —
+  они шлют `.git/packed-refs` только в `additionalWorkspaceWriteRoots`, а SDK 0.6.271 откатывается на них
+  для ACP `additionalDirectories`. `src/additional-directories.ts` заполняет `additionalDirectories`
+  существующими директориями, если хост его не прислал. Инцидент
+  [2026-12-12-kimi-worktree-additional-directories](incidents/2026-12-12-kimi-worktree-additional-directories.md);
+  живая проверка не выполнялась.
 * **Fix (#10, merge с `main`)**: ветка влита с `origin/main` (merge, без
   rebase/force-push); `host.ts` без удалённого `handshake-fork`:
   `withKimiInstallation` обёрнут вокруг `routeKimiLaunchesThroughWireShim`
