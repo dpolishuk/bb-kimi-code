@@ -1,5 +1,18 @@
 # Directory Update Log
 
+## 2026-12-14
+
+* **Release v0.2.22 подготовлен (ветка `release/v0.2.22`, не опубликован)**:
+  версия в `package.json` и `package-lock.json` поднята 0.2.21 → 0.2.22;
+  README Compatibility обновлён: релиз 0.2.22, закреплённый SDK 0.6.271.
+  Состав с `v0.2.21`: PR #21 (ELECTRON_RUN_AS_NODE для wire-шима в bb desktop,
+  #18; SDK 0.6.271 и фильтр не-директорий в `additionalDirectories` для
+  managed worktree, #19), #10 (статус и установка обновлений Kimi CLI, #3),
+  #13 (матрица поддержки Kimi Code 2.5.0–2.7.3, только документация),
+  #22 (обновление Kimi OAuth-токена для usage, #11), #23 (Glob/Grep как
+  search с паттерном, #6). Повод — запрос релиза в #25. Тег и релиз не
+  создавались; PR #24 в релиз не входит.
+
 ## 2026-12-12
 
 * **Fix #18 (draft)**: `rewriteLaunchSpec` добавляет `ELECTRON_RUN_AS_NODE=1` в

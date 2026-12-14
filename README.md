@@ -79,12 +79,12 @@ itself.
 
 ## Compatibility
 
-Verified support boundaries for this release (0.2.21):
+Verified support boundaries for this release (0.2.22):
 
 | Component | Version | Notes |
 | --- | --- | --- |
 | bb | >= 0.46 | desktop app or `npx bb-app@latest` |
-| `@get-bb/plugin-sdk` | 0.6.138 (pinned) | the ACP bridge kit the plugin builds against |
+| `@get-bb/plugin-sdk` | 0.6.271 (pinned) | the ACP bridge kit the plugin builds against |
 | Kimi Code CLI | **2.9.0 required** for the reliability behaviors | autonomous-turn streaming (#5447/#5586), typed failed turns (#5357), retry progress (#5417), live command output (#5525) |
 
 On Kimi Code 2.7.3 and earlier the plugin still works, but the behaviors that
