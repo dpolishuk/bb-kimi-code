@@ -1,5 +1,18 @@
 # Directory Update Log
 
+## 2026-12-15
+
+* **Fix #27: заголовки тредов из шаблона bb**: bb (0.46.1–0.52.0) шлёт в AI-сервис
+  `kimi-code` не текст задачи, а отрендеренный шаблон `generateThreadMetadata`
+  («You create concise titles for coding tasks.…Task:…»). `generateKimiTitle()`
+  возвращал весь промпт, и после #22 (`status()` стал ready) все треды получали
+  заголовок «You create concise titles for coding tasks». Теперь шаблон
+  распознаётся: заголовок берётся из секции `Task:` (до секций follow-ups /
+  agent replies / current title или финальной языковой инструкции); при
+  регенерации сохраняется текущий заголовок. Прочие промпты обрабатываются как
+  раньше. Фикстуры с текстом шаблона из bb-app 0.52.0 и 0.46.1:
+  `fixtures/bb-thread-title-prompts.ts`. Живая проверка в bb desktop не выполнялась.
+
 ## 2026-12-14
 
 * **Release v0.2.22 подготовлен (ветка `release/v0.2.22`, не опубликован)**:
