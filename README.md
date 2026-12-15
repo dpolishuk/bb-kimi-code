@@ -79,7 +79,7 @@ itself.
 
 ## Compatibility
 
-Verified support boundaries for this release (0.2.22):
+Verified support boundaries for this release (0.2.23):
 
 | Component | Version | Notes |
 | --- | --- | --- |
