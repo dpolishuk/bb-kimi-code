@@ -74,3 +74,66 @@ describe("generateKimiTitle with bb's thread-metadata template (#27)", () => {
   });
 });
 
+
+describe("generateKimiTitle template edge cases", () => {
+  const TASK = "Fix the login redirect loop after OAuth";
+  const withTask = (fixture: string, task: string) => {
+    if (!fixture.includes(TASK)) throw new Error("fixture task not found");
+    return fixture.replace(TASK, task);
+  };
+
+  it("B: does not treat a task starting with 'Write the title in the language' as the closing instruction", () => {
+    const task = "Write the title in the language selector component";
+    expect(generateKimiTitle(withTask(BB_052_INITIAL, task))).toBe(task);
+  });
+
+  it("B: does not treat a task starting with a retitle section phrase as a section header", () => {
+    const task = "Later messages from the user that refine or redirect the task should be kept";
+    expect(generateKimiTitle(withTask(BB_052_INITIAL, task))).toBe(task);
+    const replies = "The agent's latest replies, oldest first. Show them in a panel";
+    expect(generateKimiTitle(withTask(BB_052_INITIAL, replies))).toBe(replies);
+  });
+
+  it("C: ignores a current-title sentence quoted inside the task of an initial prompt", () => {
+    const task =
+      'The thread is currently titled "Wrong title". If that title still describes the task, explain the parser bug';
+    expect(generateKimiTitle(withTask(BB_052_INITIAL, task))).toBe(task);
+  });
+
+  it("C: keeps the real current title on regeneration even if the task quotes another title", () => {
+    const prompt = BB_052_RETITLE_FULL.replace(
+      TASK,
+      'The thread is currently titled "Wrong title". If that title still describes the task, explain it',
+    );
+    expect(generateKimiTitle(prompt)).toBe("Login redirect loop");
+  });
+
+  it("A: drops a leading 'Task:' label that the user wrote at the start of the task", () => {
+    const prompt = withTask(
+      BB_052_INITIAL,
+      "Task: Add a CONTRIBUTING.md file describing how to run the tests. Do not modify any files; just reply with one sentence saying what you would add.",
+    );
+    expect(generateKimiTitle(prompt)).toBe(
+      "Add a CONTRIBUTING.md file describing how to run the tests. Do not modify any files; just reply with one sentence saying what you would add.",
+    );
+  });
+
+  it("A: keeps a task that is only the word 'Task:' rather than returning an empty title", () => {
+    expect(generateKimiTitle(withTask(BB_052_INITIAL, "Task:"))).toBe("Task:");
+  });
+
+  it("still finds the real sections after a task that contains section-like lines", () => {
+    const prompt = BB_052_RETITLE_NO_CURRENT_TITLE.replace(
+      TASK,
+      "Write the title in the language selector component",
+    );
+    expect(generateKimiTitle(prompt)).toBe("Write the title in the language selector component");
+  });
+});
+
+describe("generateKimiTitle with bb 0.46.1 template (no trailing sections)", () => {
+  it("keeps a task that starts with a section-like phrase", () => {
+    const task = "Write the title in the language selector component";
+    expect(generateKimiTitle(BB_046_INITIAL.replace("Fix the login redirect loop after OAuth", task))).toBe(task);
+  });
+});
