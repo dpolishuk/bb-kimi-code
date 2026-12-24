@@ -150,6 +150,15 @@ function looksComplete(text: string): boolean {
   return depth === 0;
 }
 
+function usesNonTableModelLayout(text: string): boolean {
+  // Strip comments crudely per line; good enough for layout detection.
+  const lines = text.split("\n").map((line) => line.replace(/#.*$/, ""));
+  return lines.some((line) =>
+    /^\s*(?:models|"models"|'models')\s*(?:=|\.\s*)/.test(line)
+    || /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*$/.test(line),
+  );
+}
+
 export function ensureKimiModelsInConfig(
   kimiHome: string,
   models: readonly KimiManagedModel[] = KIMI_MANAGED_MODELS,
@@ -171,6 +180,11 @@ export function ensureKimiModelsInConfig(
     return models.some((model) => definesModel(text, model)) ? "present" : "skipped";
   }
   if (!looksComplete(text)) return "skipped";
+  // Models declared as an inline table (`models = { ... }`), dotted keys
+  // (`models."x" = ...`) or inside a plain `[models]` table cannot be extended
+  // safely by appending a `[models."..."]` table (it can redefine `models`),
+  // so leave such layouts untouched.
+  if (missing.length > 0 && usesNonTableModelLayout(text)) return "skipped";
 
   const separator = text.length === 0 || text.endsWith("\n") ? "" : "\n";
   const next = text + separator + "\n" + missing.map(renderModelTable).join("\n");

@@ -111,6 +111,19 @@ api_key = "x"
   });
 });
 
+  it("leaves configs that define models outside [models.*] tables untouched (inline table, dotted keys)", () => {
+    for (const extra of [
+      'models = { "kimi-code/kimi-for-coding" = { provider = "managed:kimi-code", model = "kimi-for-coding" } }\n',
+      'models."kimi-code/kimi-for-coding" = { provider = "managed:kimi-code", model = "kimi-for-coding" }\n',
+      '[models]\n"kimi-code/kimi-for-coding" = { provider = "managed:kimi-code", model = "kimi-for-coding" }\n',
+    ]) {
+      const text = 'default_model = "kimi-code/kimi-for-coding"\n\n[providers."managed:kimi-code"]\ntype = "kimi"\napi_key = "test-not-a-key"\n\n' + extra;
+      const dir = home(text);
+      expect(ensureKimiModelsInConfig(dir), extra).toBe("skipped");
+      expect(readFileSync(join(dir, "config.toml"), "utf8")).toBe(text);
+    }
+  });
+
 describe("withKimiModelConfig", () => {
   it("ensures the model before forwarding model/list and session launches", () => {
     const dir = home(API_KEY_CONFIG);
