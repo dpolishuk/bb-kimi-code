@@ -26,6 +26,17 @@ export default function plugin(bb: BbPluginApi) {
       iconTint: { light: "#0A0A0C", dark: "#FFFFFF" },
     },
     maintenance: { health: true, usage: true, installation: true },
+    // bb strips inherited BB_* variables from bridge processes; only declared
+    // names reach the host bundle, so the documented kill switches need this.
+    env: {
+      passthrough: [
+        "BB_KIMI_MODEL_CONFIG",
+        "BB_KIMI_QUOTA_GATE",
+        "BB_KIMI_BUSY_SHIM",
+        "BB_KIMI_FS_WRITE_SHIM",
+        "BB_KIMI_LIVE_OUTPUT_SHIM",
+      ],
+    },
     capabilities: {
       supportsServiceTier: false,
       supportsNativeUserQuestion: false,
