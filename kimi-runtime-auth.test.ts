@@ -2,12 +2,16 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { readKimiAccountFromDisk } from "./src/kimi-account.js";
+import {
+  KimiDiscoveryUnavailableError,
+  readKimiAccountFromDisk,
+} from "./src/kimi-account.js";
 import { readKimiUsage } from "./src/kimi-usage.js";
 import {
   createKimiRuntimeAuthResolver,
+  isKimiDiscoveryGuess,
   resolveKimiRuntimeAuth,
 } from "./src/kimi-runtime-auth.js";
 import { writeFakeKimi } from "./fixtures/fake-kimi-bin.js";
@@ -503,5 +507,126 @@ process.stdout.write(${JSON.stringify(JSON.stringify(SCOPED_PAYLOAD))});
       vi.unstubAllEnvs();
       rmSync(binDir, { recursive: true, force: true });
     }
+  });
+});
+
+// --- Issue #29: slow discovery must not look like a sign-out ---------------
+// Hermetic: temp HOME with only the scoped credential file, fake `kimi` first
+// on PATH. Usage and account checks go through the shared resolver, as
+// provider/usage and provider/health do.
+
+describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
+  let home = "";
+  let binDir = "";
+
+  const setup = (kimiBody: string, scopedCredential = true) => {
+    home = mkdtempSync(join(tmpdir(), "kimi-issue29-home-"));
+    binDir = mkdtempSync(join(tmpdir(), "kimi-issue29-bin-"));
+    const credDir = join(home, ".kimi-code", "credentials");
+    mkdirSync(credDir, { recursive: true });
+    if (scopedCredential) {
+      writeFileSync(
+        join(credDir, "kimi-code-env-scoped.json"),
+        JSON.stringify({ access_token: "fake-scoped-token", expires_at: 9999999999 }),
+      );
+    }
+    writeFakeKimi(binDir, kimiBody);
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("PATH", binDir);
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response(JSON.stringify({ usages: { limit_5h: { used_ratio: 0.1 } } }), {
+          status: 200,
+        }),
+    );
+  };
+
+  const scopedJson = JSON.stringify(JSON.stringify(SCOPED_PAYLOAD));
+  const delayedScoped = (delayMs: number) =>
+    `setTimeout(() => {\n  process.stdout.write(${scopedJson});\n  process.exit(0);\n}, ${delayMs});\n`;
+  const scopedResult = () => ({
+    credentialPath: join(home, ".kimi-code", "credentials", "kimi-code-env-scoped.json"),
+    usageUrl: "https://api.kimi.ai/coding/v1/usages",
+  });
+  const fallback = () => ({
+    credentialPath: join(home, ".kimi-code", "credentials", "kimi-code.json"),
+    usageUrl: "https://api.kimi.com/coding/v1/usages",
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    rmSync(home, { recursive: true, force: true });
+    rmSync(binDir, { recursive: true, force: true });
+  });
+
+  it("reports usage ok and a signed-in account when discovery takes 5.2 s", async () => {
+    setup(delayedScoped(5_200));
+    await expect(readKimiUsage()).resolves.toMatchObject({ usage: { status: "ok" } });
+    await expect(readKimiAccountFromDisk()).resolves.toEqual({ email: null });
+  }, 20_000);
+
+  it("stops waiting after waitMs with a guess, while discovery finishes in the background and fills the cache", async () => {
+    const counterFile = join(tmpdir(), `kimi-issue29-count-${process.pid}-${Date.now()}`);
+    setup(
+      `require("node:fs").appendFileSync(${JSON.stringify(counterFile)}, "x");\n` +
+        delayedScoped(700),
+    );
+    try {
+      const resolver = createKimiRuntimeAuthResolver({ waitMs: 150, timeoutMs: 5_000 });
+      const started = Date.now();
+      const first = await resolver.resolveKimiRuntimeAuth({ home });
+      expect(Date.now() - started).toBeLessThan(600);
+      expect(first).toEqual(fallback());
+      expect(isKimiDiscoveryGuess(first)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 1_200));
+      // The background discovery completed: served from cache, no respawn.
+      await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+      expect(readFileSync(counterFile, "utf8")).toBe("x");
+    } finally {
+      rmSync(counterFile, { force: true });
+    }
+  }, 10_000);
+
+  it("returns a retryable usage error, and health throws (status unknown), when discovery fails and nothing is remembered", async () => {
+    setup("process.exit(1);\n");
+    await expect(readKimiUsage()).resolves.toMatchObject({ usage: { status: "error" } });
+    await expect(readKimiAccountFromDisk()).rejects.toBeInstanceOf(KimiDiscoveryUnavailableError);
+  });
+
+  it("still reports a genuine sign-out as unauthenticated / no account", async () => {
+    setup(`process.stdout.write(${JSON.stringify(JSON.stringify({ providers: {} }))});\n`, false);
+    await expect(readKimiUsage()).resolves.toMatchObject({ usage: { status: "unauthenticated" } });
+    await expect(readKimiAccountFromDisk()).resolves.toBeNull();
+  });
+
+  // First discovery succeeds, later ones fail; TTL 0 forces a respawn each time.
+  const succeedOnceThenFail = () => {
+    const marker = join(binDir, "seen");
+    return (
+      `const fs = require("node:fs");\nconst marker = ${JSON.stringify(marker)};\n` +
+      `if (fs.existsSync(marker)) process.exit(1);\nfs.writeFileSync(marker, "1");\n` +
+      `process.stdout.write(${scopedJson});\n`
+    );
+  };
+
+  it("reuses the last good mapping when a later discovery fails", async () => {
+    setup("");
+    writeFakeKimi(binDir, succeedOnceThenFail());
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+    await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+  });
+
+  it("does not reuse a last good mapping whose credential file is gone (logout or account switch)", async () => {
+    setup("");
+    writeFakeKimi(binDir, succeedOnceThenFail());
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+    rmSync(join(home, ".kimi-code", "credentials", "kimi-code-env-scoped.json"));
+    const after = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(after).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(after)).toBe(true);
   });
 });

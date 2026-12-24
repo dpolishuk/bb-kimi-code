@@ -118,3 +118,25 @@ secret-ключами; credential-хранилища по-прежнему то�
 maintenance (health ready + usage окна scoped-аккаунта), quota-gate
 (typed `rateLimited`) и Stop-hook autonomous turn на санитизированном
 конфиге — зелёные.
+
+## Аддендум 2026-12-24: таймаут discovery не должен выглядеть как выход (#29)
+
+Внешний отчёт #29: при scoped OAuth-входе без legacy-файла холодный
+`kimi provider list --json` на нагруженном macOS занимал 13–26 с, дедлайн 5 с
+истекал, `catch` возвращал legacy-путь, и usage/health показывали
+`unauthenticated`, хотя CLI видел квоты.
+
+- Вызывающий ждёт discovery не дольше 20 с (`PROVIDER_LIST_WAIT_MS`); bb 0.52.0
+  ограничивает host-команды `provider.usage` и `provider.health`
+  `COMMAND_TIMEOUT_MS = 30 s`, остаток ~10 с — на запрос usage и refresh токена.
+- Процесс discovery не убивается по истечении ожидания: он работает до жёсткого
+  дедлайна 60 с (`PROVIDER_LIST_TIMEOUT_MS`) с прежней очисткой SIGTERM → SIGKILL,
+  а результат попадает в TTL-кэш и last-good, поэтому следующий refresh его видит.
+- После сбоя или истечения ожидания берётся последний успешный payload того же
+  fingerprint, если файл учётных данных этого mapping ещё существует.
+- Без mapping результат помечается как догадка (WeakSet). Тогда usage отдаёт
+  `error` («retry»), а health через исключение из `readKimiAccountFromDisk` —
+  `unknown`. Если discovery отработал и входа нет, остаётся `unauthenticated`.
+- Ограничение: если аккаунт сменился, окружение не изменилось, а старый файл
+  учётных данных остался на диске, last-good может указать на прежний файл до
+  следующего успешного discovery.

@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import {
+  isKimiDiscoveryGuess,
   resolveKimiRuntimeAuth,
   type KimiRuntimeAuth,
 } from "./kimi-runtime-auth.js";
@@ -84,5 +85,27 @@ export async function readKimiAccountFromDisk(options: {
       () => undefined,
     ),
   ]);
-  return readKimiAccount({ credentials, configToml, now: Date.now() });
+  const account = readKimiAccount({ credentials, configToml, now: Date.now() });
+  // Discovery failed (timeout, still running past the caller's wait, spawn
+  // failure) and no last-good mapping exists: the legacy default file being
+  // absent does not prove the user is signed out (issue #29). Throwing maps to
+  // provider health status "unknown" in the ACP bridge, instead of
+  // "unauthenticated" which `null` would produce.
+  if (
+    account === null &&
+    credentials === undefined &&
+    isKimiDiscoveryGuess(runtimeAuth)
+  ) {
+    throw new KimiDiscoveryUnavailableError();
+  }
+  return account;
+}
+
+export class KimiDiscoveryUnavailableError extends Error {
+  constructor() {
+    super(
+      "Kimi provider discovery failed; could not determine the credential file. Retry.",
+    );
+    this.name = "KimiDiscoveryUnavailableError";
+  }
 }
