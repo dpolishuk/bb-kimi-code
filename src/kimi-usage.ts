@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
 
 import {
@@ -132,8 +133,16 @@ function isRejected(response: Response | Error): boolean {
 
 const INVALID_BODY = Symbol("invalid usage body");
 
-// A 200 with a malformed JSON body, or with JSON `null` / a non-object, is an
-// error status rather than a rejection of the usage read.
+// Quota entries are objects (`{ used_ratio, reset_time }`); anything else, such
+// as `null`, would make mapQuota throw. Unknown fields are allowed.
+const quotaEntrySchema = z.looseObject({});
+const usageBodySchema = z.looseObject({
+  usages: z.record(z.string(), quotaEntrySchema).nullable().optional(),
+});
+
+// A 200 with a malformed JSON body, with JSON `null` / a non-object, or with a
+// `usages` value or quota entry that is not an object, is an error status
+// rather than a rejection of the usage read.
 async function readUsagePayload(response: Response): Promise<unknown> {
   let payload: unknown;
   try {
@@ -141,7 +150,7 @@ async function readUsagePayload(response: Response): Promise<unknown> {
   } catch {
     return INVALID_BODY;
   }
-  if (typeof payload !== "object" || payload === null) return INVALID_BODY;
+  if (!usageBodySchema.safeParse(payload).success) return INVALID_BODY;
   return payload;
 }
 

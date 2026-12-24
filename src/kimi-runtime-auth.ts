@@ -13,6 +13,7 @@ import {
   parseCredentials,
   readCredentialsFile,
 } from "./kimi-oauth-refresh.js";
+import { readTomlDocument } from "./kimi-model-config.js";
 
 const DEFAULT_BASE_URL = "https://api.kimi.com/coding/v1";
 const PROVIDER_LIST_TIMEOUT_MS = 5_000;
@@ -213,30 +214,32 @@ function nonEmptyString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-// Reads `api_key` / `base_url` of the [providers."managed:kimi-code"] table
-// only; keys of other providers are never picked up.
+// Reads `api_key` / `base_url` of the managed provider `providers."managed:kimi-code"`
+// only (table header, inline table or dotted keys); keys of other providers are
+// never picked up. The document is read with the TOML reader shared with the
+// model-config module, so quoted keys and TOML escapes in basic strings are
+// decoded as TOML defines them (literal '...' strings keep backslashes), and
+// text inside multi-line strings is never mistaken for a definition. A
+// document that is not valid TOML yields no key.
 function parseManagedApiKey(
   toml: string,
 ): { apiKey: string; baseUrl?: string } | undefined {
-  let inManaged = false;
+  const doc = readTomlDocument(toml);
+  if (!doc.valid) return undefined;
   let apiKey: string | undefined;
   let baseUrl: string | undefined;
-  for (const line of toml.split(/\r?\n/u)) {
-    const header = /^\s*\[\s*([^\]]*?)\s*\]\s*(?:#.*)?$/u.exec(line);
-    if (header !== null) {
-      inManaged = /^providers\s*\.\s*["']managed:kimi-code["']$/u.test(header[1] ?? "");
+  for (const entry of doc.entries) {
+    const { path, value } = entry;
+    if (
+      path.length !== 3 ||
+      path[0] !== "providers" ||
+      path[1] !== "managed:kimi-code" ||
+      value.kind !== "string"
+    ) {
       continue;
     }
-    if (!inManaged) continue;
-    const pair =
-      /^\s*(?:(api_key|base_url)|"(api_key|base_url)"|'(api_key|base_url)')\s*=\s*(?:"([^"]*)"|'([^']*)')/u.exec(
-        line,
-      );
-    if (pair === null) continue;
-    const key = pair[1] ?? pair[2] ?? pair[3];
-    const value = pair[4] ?? pair[5] ?? "";
-    if (key === "api_key") apiKey = nonEmptyString(value);
-    else baseUrl = normalizeBaseUrl(value);
+    if (path[2] === "api_key") apiKey = nonEmptyString(value.value);
+    else if (path[2] === "base_url") baseUrl = normalizeBaseUrl(value.value);
   }
   if (apiKey === undefined) return undefined;
   return baseUrl === undefined ? { apiKey } : { apiKey, baseUrl };

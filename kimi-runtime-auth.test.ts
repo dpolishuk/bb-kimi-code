@@ -771,3 +771,52 @@ describe("Kimi config.toml quoted keys", () => {
     expect(result.apiKey).toBe(KEY);
   });
 });
+
+describe("Kimi config.toml TOML string decoding in the fallback", () => {
+  const KEY = "sk-kimi-test-key-0004";
+  const failing = async () => {
+    throw new Error("kimi provider list failed");
+  };
+  const resolve = (toml: string) =>
+    resolveKimiRuntimeAuth({ home: HOME, readProviderList: failing, readConfigToml: async () => toml });
+
+  it("decodes escape sequences in a basic-string api_key", async () => {
+    const result = await resolve(
+      '[providers."managed:kimi-code"]\napi_key = "sk-\\u006bimi-test-key-0004"\n',
+    );
+    expect(result.apiKey).toBe(KEY);
+  });
+
+  it("decodes escaped quotes and backslashes in a basic-string api_key", async () => {
+    const result = await resolve(
+      '[providers."managed:kimi-code"]\napi_key = "a\\\\b\\"c"\n',
+    );
+    expect(result.apiKey).toBe('a\\b"c');
+  });
+
+  it("keeps backslashes literally in a single-quoted literal api_key", async () => {
+    const result = await resolve(
+      "[providers.'managed:kimi-code']\napi_key = 'sk-\\u006bimi'\n",
+    );
+    expect(result.apiKey).toBe("sk-\\u006bimi");
+  });
+
+  it("reads the managed key from an inline table or dotted keys", async () => {
+    expect((await resolve('providers = { "managed:kimi-code" = { api_key = "' + KEY + '" } }\n')).apiKey).toBe(KEY);
+    expect((await resolve('providers."managed:kimi-code".api_key = "' + KEY + '"\n')).apiKey).toBe(KEY);
+  });
+
+  it("does not pick up api_key from text inside a multi-line string", async () => {
+    const result = await resolve(
+      'note = """\n[providers."managed:kimi-code"]\napi_key = "sk-inside-string"\n"""\n',
+    );
+    expect(result.apiKey).toBeUndefined();
+  });
+
+  it("ignores a config.toml that is not valid TOML", async () => {
+    const result = await resolve(
+      '[providers."managed:kimi-code"]\napi_key = "' + KEY + '"\napi_key = "dup"\n',
+    );
+    expect(result.apiKey).toBeUndefined();
+  });
+});

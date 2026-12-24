@@ -197,3 +197,48 @@ describe("Kimi usage with a malformed or null response body", () => {
     }
   });
 });
+
+describe("Kimi usage with invalid quota entries", () => {
+  const invalid = {
+    supported: true,
+    usage: {
+      accountEmail: null,
+      planLabel: null,
+      status: "error",
+      message: "usage endpoint returned an invalid response body",
+    },
+  };
+  const bodies = [
+    ["a null quota entry", '{"usages":{"limit_5h":null}}'],
+    ["a non-object quota entry", '{"usages":{"limit_7d":"oops"}}'],
+    ["a non-object usages", '{"usages":"oops"}'],
+    ["an array usages", '{"usages":[]}'],
+  ] as const;
+  const paths = [
+    ["API-key", { runtimeAuth: runtimeAuth(KEY) }],
+    ["OAuth", { runtimeAuth: runtimeAuth(undefined), credentials: oauthJson() }],
+  ] as const;
+
+  for (const [pathLabel, options] of paths) {
+    it.each(bodies)(`returns an error status for %s on the ${pathLabel} path`, async (_label, body) => {
+      const h = harness(() => new Response(body, { status: 200 }));
+      await expect(
+        readKimiUsage({ fetchImpl: h.fetchImpl, now: () => NOW_MS, ...options }),
+      ).resolves.toEqual(invalid);
+    });
+  }
+
+  it("still accepts empty quota objects, null usages and unknown extra fields", async () => {
+    for (const body of [
+      '{"usages":{"limit_5h":{}}}',
+      '{"usages":{}}',
+      '{"usages":null}',
+      '{}',
+      '{"usages":{"limit_5h":{"used_ratio":0.5}},"extra":[1]}',
+    ]) {
+      const h = harness(() => new Response(body, { status: 200 }));
+      const result = await readKimiUsage({ fetchImpl: h.fetchImpl, now: () => NOW_MS, runtimeAuth: runtimeAuth(KEY) });
+      expect(result).toMatchObject({ usage: { status: "ok" } });
+    }
+  });
+});
