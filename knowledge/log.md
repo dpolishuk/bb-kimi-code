@@ -1,5 +1,41 @@
 # Directory Update Log
 
+## 2026-12-24
+
+* **K3.2 Flash для входа по API-ключу**: Kimi CLI 2.11.0 добавляет
+  `kimi-code/k3.2-flash` в `config.toml` только после OAuth-входа, поэтому bb не
+  показывал K3.2 пользователям с API-ключом. Плагин перед `model/list` и
+  запусками сессий дописывает недостающую таблицу модели в config.toml Kimi
+  (только добавление, идемпотентно, конфиги с inline/dotted-определением моделей
+  не трогаются, выключатель `BB_KIMI_MODEL_CONFIG=0`). Решение:
+  [decisions/k32-flash-api-key-model-config.md](decisions/k32-flash-api-key-model-config.md).
+
+## 2026-12-15
+
+* **Fix #27: заголовки тредов из шаблона bb**: bb (0.46.1–0.52.0) шлёт в AI-сервис
+  `kimi-code` не текст задачи, а отрендеренный шаблон `generateThreadMetadata`
+  («You create concise titles for coding tasks.…Task:…»). `generateKimiTitle()`
+  возвращал весь промпт, и после #22 (`status()` стал ready) все треды получали
+  заголовок «You create concise titles for coding tasks». Теперь шаблон
+  распознаётся: заголовок берётся из секции `Task:` (до секций follow-ups /
+  agent replies / current title или финальной языковой инструкции); при
+  регенерации сохраняется текущий заголовок. Прочие промпты обрабатываются как
+  раньше. Фикстуры с текстом шаблона из bb-app 0.52.0 и 0.46.1:
+  `fixtures/bb-thread-title-prompts.ts`. Живая проверка в bb desktop не выполнялась.
+
+## 2026-12-14
+
+* **Release v0.2.22 подготовлен (ветка `release/v0.2.22`, не опубликован)**:
+  версия в `package.json` и `package-lock.json` поднята 0.2.21 → 0.2.22;
+  README Compatibility обновлён: релиз 0.2.22, закреплённый SDK 0.6.271.
+  Состав с `v0.2.21`: PR #21 (ELECTRON_RUN_AS_NODE для wire-шима в bb desktop,
+  #18; SDK 0.6.271 и фильтр не-директорий в `additionalDirectories` для
+  managed worktree, #19), #10 (статус и установка обновлений Kimi CLI, #3),
+  #13 (матрица поддержки Kimi Code 2.5.0–2.7.3, только документация),
+  #22 (обновление Kimi OAuth-токена для usage, #11), #23 (Glob/Grep как
+  search с паттерном, #6). Повод — запрос релиза в #25. Тег и релиз не
+  создавались; PR #24 в релиз не входит.
+
 ## 2026-12-12
 
 * **Fix (usage по API-ключу)**: `provider/usage` возвращал `unauthenticated`, когда Kimi
