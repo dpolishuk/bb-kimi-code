@@ -100,6 +100,8 @@ export function createKimiRuntimeAuthResolver(
     ) {
       return cache.promise;
     }
+    // Signature of the configuration as it is when discovery starts.
+    const configSignature = discoveryConfigSignature();
     const promise = readKimiProviderList({ timeoutMs, killEscalationMs }).then(
       (raw) => {
         // A zero exit with malformed JSON is a failed discovery, not a
@@ -118,10 +120,12 @@ export function createKimiRuntimeAuthResolver(
     cache = entry;
     promise.then(
       (raw) => {
-        lastGood.set(fingerprint, {
-          raw,
-          configSignature: discoveryConfigSignature(),
-        });
+        // Remember the payload only if the configuration did not change while
+        // discovery ran; otherwise the payload may describe the old config
+        // and must not be paired with the new one's signature.
+        if (discoveryConfigSignature() === configSignature) {
+          lastGood.set(fingerprint, { raw, configSignature });
+        }
       },
       () => {
         if (cache === entry) cache = undefined;

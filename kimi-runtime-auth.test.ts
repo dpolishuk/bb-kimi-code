@@ -670,6 +670,29 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     expect(isKimiDiscoveryGuess(after)).toBe(true);
   });
 
+  // Codex review of 446de2f: the signature must describe the config the
+  // discovery process read, not the config at the moment it finished.
+  it("does not remember a discovery during which config.toml changed", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const marker = join(binDir, "seen");
+    writeFakeKimi(
+      binDir,
+      `const fs = require("node:fs");\nconst marker = ${JSON.stringify(marker)};\n` +
+        `if (fs.existsSync(marker)) process.exit(1);\nfs.writeFileSync(marker, "1");\n` +
+        delayedScoped(1_500),
+    );
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    const first = resolver.resolveKimiRuntimeAuth({ home });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    writeFileSync(configPath, 'default_model = "b"\n');
+    await expect(first).resolves.toEqual(scopedResult());
+    const after = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(after).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(after)).toBe(true);
+  }, 10_000);
+
   it("reuses a last good mapping while config.toml is unchanged", async () => {
     setup("");
     writeFileSync(join(home, ".kimi-code", "config.toml"), 'default_model = "a"\n');
