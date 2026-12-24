@@ -10,6 +10,24 @@
   не трогаются, выключатель `BB_KIMI_MODEL_CONFIG=0`). Решение:
   [decisions/k32-flash-api-key-model-config.md](decisions/k32-flash-api-key-model-config.md).
 
+* **Fix #29: медленный `kimi provider list --json` больше не выглядит как выход из аккаунта**:
+  при managed scoped OAuth-входе (файл `kimi-code-env-<hash>.json`, без legacy
+  `kimi-code.json`) discovery с дедлайном 5 с падал по таймауту, resolver молча
+  возвращал legacy-путь, и `readKimiUsage` отдавал `unauthenticated`, а provider
+  health — `unauthenticated`. Теперь вызывающий ждёт discovery не дольше 20 с
+  (бюджет host-команд `provider.usage`/`provider.health` в bb 0.52.0 —
+  `COMMAND_TIMEOUT_MS = 30 s`), а сам процесс discovery продолжает работать в фоне
+  до жёсткого дедлайна 60 с и заполняет кэш и last-good. При сбое или истечении
+  ожидания используется последний успешный mapping того же окружения
+  (PATH/HOME/KIMI_CODE_HOME), если его файл учётных данных ещё существует; иначе
+  usage возвращает `error` с сообщением о повторе, а `readKimiAccountFromDisk`
+  бросает `KimiDiscoveryUnavailableError`, что bridge показывает как health
+  `unknown`. Настоящий выход из аккаунта (discovery отработал) по-прежнему
+  `unauthenticated`. Очистка процессов (SIGTERM → SIGKILL) и дедлайн quota gate
+  2,5 с не менялись. Аддендум в
+  [2026-11-28-kimi-scoped-oauth-usage](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
+  Живая проверка на нагруженном macOS-хосте не выполнялась.
+
 ## 2026-12-15
 
 * **Fix #27: заголовки тредов из шаблона bb**: bb (0.46.1–0.52.0) шлёт в AI-сервис
