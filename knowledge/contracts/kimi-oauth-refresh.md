@@ -72,6 +72,12 @@ Kimi-тредов usage-проба получала 401 и карточка по
    сохраняются) — в отличие от CLI, который пишет только wire-поля.
 6. Lock ждётся ограниченно (~10 с), затем `error` «refresh is busy».
 
+7. **API-ключ** (`apiKey` управляемого провайдера из `kimi provider list --json`,
+   иначе `api_key` из `config.toml`): используется как статический Bearer для
+   `GET <baseUrl>/usages` только когда нет OAuth `access_token`. OAuth refresh с ним
+   не выполняется; 401/403 → `error` «Kimi API key was rejected (HTTP …)», сам ключ
+   не попадает в сообщения. Ни OAuth, ни ключа → `unauthenticated`.
+
 `kimi-account.ts` не менялся: наличие `refresh_token` уже считается
 валидной авторизацией.
 

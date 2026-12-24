@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
 
 import {
@@ -39,6 +40,11 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   );
   let token = accessTokenOf(credentials);
   if (credentials === undefined || token === undefined) {
+    // No OAuth session: a configured API key is a static Bearer token. It has
+    // nothing to refresh, so it never touches the OAuth endpoint.
+    if (runtimeAuth.apiKey !== undefined) {
+      return await readWithApiKey(fetchImpl, runtimeAuth.usageUrl, runtimeAuth.apiKey);
+    }
     // Discovery failed and there is no last-good mapping: the legacy default
     // file being absent, or present without an access token, does not prove
     // the user is signed out (issue #29). A guess whose legacy file holds a
@@ -88,7 +94,32 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     return errorUsage(`usage endpoint returned HTTP ${response.status}`);
   }
 
-  const payload = (await response.json()) as unknown;
+  const payload = await readUsagePayload(response);
+  if (payload === INVALID_BODY) {
+    return errorUsage("usage endpoint returned an invalid response body");
+  }
+  return { supported: true, usage: mapQuota(payload) };
+}
+
+async function readWithApiKey(
+  fetchImpl: typeof fetch,
+  usageUrl: string,
+  apiKey: string,
+): Promise<ProviderUsageResult> {
+  const response = await probe(fetchImpl, usageUrl, apiKey);
+  if (response instanceof Error) {
+    return errorUsage(response.message.split(apiKey).join("[redacted]"));
+  }
+  if (isRejected(response)) {
+    return errorUsage(`Kimi API key was rejected (HTTP ${response.status})`);
+  }
+  if (!response.ok) {
+    return errorUsage(`usage endpoint returned HTTP ${response.status}`);
+  }
+  const payload = await readUsagePayload(response);
+  if (payload === INVALID_BODY) {
+    return errorUsage("usage endpoint returned an invalid response body");
+  }
   return { supported: true, usage: mapQuota(payload) };
 }
 
@@ -108,6 +139,29 @@ async function probe(
 
 function isRejected(response: Response | Error): boolean {
   return !(response instanceof Error) && (response.status === 401 || response.status === 403);
+}
+
+const INVALID_BODY = Symbol("invalid usage body");
+
+// Quota entries are objects (`{ used_ratio, reset_time }`); anything else, such
+// as `null`, would make mapQuota throw. Unknown fields are allowed.
+const quotaEntrySchema = z.looseObject({});
+const usageBodySchema = z.looseObject({
+  usages: z.record(z.string(), quotaEntrySchema).nullable().optional(),
+});
+
+// A 200 with a malformed JSON body, with JSON `null` / a non-object, or with a
+// `usages` value or quota entry that is not an object, is an error status
+// rather than a rejection of the usage read.
+async function readUsagePayload(response: Response): Promise<unknown> {
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return INVALID_BODY;
+  }
+  if (!usageBodySchema.safeParse(payload).success) return INVALID_BODY;
+  return payload;
 }
 
 function errorUsage(message: string): ProviderUsageResult {

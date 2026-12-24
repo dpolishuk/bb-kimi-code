@@ -2,6 +2,26 @@
 
 ## 2026-12-24
 
+* **Кэш discovery учитывает `config.toml` (ревью Codex на merge #30 в #24)**: TTL-кэш
+  результата `kimi provider list --json` проверял только отпечаток окружения
+  (PATH/HOME/KIMI_CODE_HOME), поэтому после смены или ротации `api_key` в том же
+  профиле usage до 5 минут отправлял прежний ключ. Теперь запись кэша хранит
+  SHA-256 `config.toml`, и при несовпадении discovery запускается заново.
+  Тест: `respawns discovery within the TTL after config.toml changes`.
+
+* **Merge main (с #30) в PR #24 (usage по API-ключу)**: конфликты в
+  `src/kimi-runtime-auth.ts`, `src/kimi-usage.ts` и `kimi-runtime-auth.test.ts`
+  разрешены с сохранением обоих поведений. Из #30: ожидание discovery до 20 с при
+  жёстком дедлайне 60 с, last-good mapping с подписью SHA-256 `config.toml`,
+  снятой до старта discovery, и пометка legacy-догадки
+  (`isKimiDiscoveryGuess`), из-за которой сбой discovery не выглядит выходом из
+  аккаунта. Из #24: `apiKey` управляемого провайдера в результате resolver'а,
+  fallback на `api_key` из `config.toml` через `readTomlDocument` и zod-проверка
+  записей квот. Порядок при сбое discovery: last-good mapping (в том числе
+  API-key mapping, которому не нужен файл учётных данных), затем `api_key` из
+  `config.toml`, и только если ключа нет — legacy-догадка. В `readKimiUsage`
+  API-ключ проверяется раньше пометки догадки. Тесты обоих PR сохранены.
+
 * **K3.2 Flash для входа по API-ключу**: Kimi CLI 2.11.0 добавляет
   `kimi-code/k3.2-flash` в `config.toml` только после OAuth-входа, поэтому bb не
   показывал K3.2 пользователям с API-ключом. Плагин перед `model/list` и
@@ -55,6 +75,19 @@
   создавались; PR #24 в релиз не входит.
 
 ## 2026-12-12
+
+* **Fix (usage по API-ключу)**: `provider/usage` возвращал `unauthenticated`, когда Kimi
+  настроен на `api_key`, а не на OAuth, хотя `GET <baseUrl>/usages` с этим ключом отвечает
+  200. `resolveKimiRuntimeAuth` теперь отдаёт `apiKey` управляемого провайдера
+  (`kimi provider list --json` → `apiKey`, при сбое discovery — `api_key` из
+  `config.toml`, секция `[providers."managed:kimi-code"]`, с учётом `KIMI_CODE_HOME`), а
+  `readKimiUsage` использует его как Bearer, только если нет OAuth `access_token` (OAuth и
+  refresh из #22 имеют приоритет и не менялись). С ключом OAuth refresh не вызывается;
+  401/403 → `error` «Kimi API key was rejected», ключ в сообщения не попадает. RED→GREEN:
+  `kimi-usage-api-key.test.ts` + 5 тестов в `kimi-runtime-auth.test.ts`. Живьём (kimi 2.10.0,
+  изолированный HOME только с `api_key`): `dist/host.js` `provider/usage` → `ok`
+  (5h + Weekly), без ключа → `unauthenticated`; `kimi-live.maintenance.test.ts` passed.
+  Контракт: [kimi-oauth-refresh](contracts/kimi-oauth-refresh.md).
 
 * **Fix #18 (draft)**: `rewriteLaunchSpec` добавляет `ELECTRON_RUN_AS_NODE=1` в
   `spec.env`, когда плагин работает под Electron (bb desktop), иначе
