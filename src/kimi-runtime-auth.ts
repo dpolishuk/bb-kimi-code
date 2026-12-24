@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
@@ -16,7 +18,16 @@ import {
 import { readTomlDocument } from "./kimi-model-config.js";
 
 const DEFAULT_BASE_URL = "https://api.kimi.com/coding/v1";
-const PROVIDER_LIST_TIMEOUT_MS = 5_000;
+// bb 0.52.0 gives host daemon commands such as provider.usage and
+// provider.health COMMAND_TIMEOUT_MS = 30 s (server/dist/start-server.js,
+// timeoutMs: COMMAND_TIMEOUT_MS). A caller therefore stops waiting for
+// discovery after 20 s, leaving ~10 s for the usage request and a possible
+// token refresh. The discovery process itself is not killed at that point: it
+// keeps running up to the hard deadline below and its result lands in the
+// cache, so the next refresh can use it. Cold discovery was measured at
+// 13-26 s on a loaded macOS host (issue #29).
+const PROVIDER_LIST_WAIT_MS = 20_000;
+const PROVIDER_LIST_TIMEOUT_MS = 60_000;
 const PROVIDER_LIST_KILL_ESCALATION_MS = 250;
 const PROVIDER_LIST_CACHE_TTL_MS = 5 * 60_000;
 const PROVIDER_LIST_MAX_BYTES = 1_000_000;
@@ -33,6 +44,21 @@ export interface KimiRuntimeAuth {
   apiKey?: string;
 }
 
+// Results whose credential path is only the legacy guess made after a failed
+// discovery (timeout, spawn/exit failure, malformed JSON). Consumers use this
+// to avoid reporting "signed out" when the real scoped file is simply unknown.
+const discoveryGuesses = new WeakSet<KimiRuntimeAuth>();
+
+export function isKimiDiscoveryGuess(auth: KimiRuntimeAuth): boolean {
+  return discoveryGuesses.has(auth);
+}
+
+function guessedRuntimeAuth(home: string): KimiRuntimeAuth {
+  const guess = defaultRuntimeAuth(home);
+  discoveryGuesses.add(guess);
+  return guess;
+}
+
 interface ResolveOptions {
   home?: string;
   readProviderList?: () => Promise<unknown>;
@@ -42,6 +68,7 @@ interface ResolveOptions {
 
 export interface KimiRuntimeAuthDiscoveryOptions {
   timeoutMs?: number;
+  waitMs?: number;
   killEscalationMs?: number;
   cacheTtlMs?: number;
 }
@@ -54,12 +81,22 @@ export function createKimiRuntimeAuthResolver(
   discovery: KimiRuntimeAuthDiscoveryOptions = {},
 ): KimiRuntimeAuthResolver {
   const timeoutMs = discovery.timeoutMs ?? PROVIDER_LIST_TIMEOUT_MS;
+  // Never wait longer than the process itself may run.
+  const waitMs = Math.min(discovery.waitMs ?? PROVIDER_LIST_WAIT_MS, timeoutMs);
   const killEscalationMs =
     discovery.killEscalationMs ?? PROVIDER_LIST_KILL_ESCALATION_MS;
   const cacheTtlMs = discovery.cacheTtlMs ?? PROVIDER_LIST_CACHE_TTL_MS;
   let cache:
     | { fingerprint: string; expiresAtMs: number; promise: Promise<string> }
     | undefined;
+  // Last successfully parsed discovery payload per fingerprint. Unlike the TTL
+  // cache it survives expiry and failed re-discoveries, so a transient failure
+  // reuses the last known mapping while PATH/HOME/KIMI_CODE_HOME still match.
+  // Each remembered payload is stored with a signature of the config.toml the
+  // discovery read, so it is reused only while the environment AND the
+  // configuration still match (issue #29). A config change can select another
+  // scoped credential or endpoint while the old credential file still exists.
+  const lastGood = new Map<string, { raw: string; configSignature: string }>();
 
   // Discovery spawns a process, so the raw payload is reused for a short TTL
   // instead of re-running `kimi provider list --json` on every turn, usage and
@@ -77,6 +114,8 @@ export function createKimiRuntimeAuthResolver(
     ) {
       return cache.promise;
     }
+    // Signature of the configuration as it is when discovery starts.
+    const configSignature = discoveryConfigSignature();
     const promise = readKimiProviderList({ timeoutMs, killEscalationMs }).then(
       (raw) => {
         // A zero exit with malformed JSON is a failed discovery, not a
@@ -87,12 +126,94 @@ export function createKimiRuntimeAuthResolver(
         return raw;
       },
     );
-    const entry = { fingerprint, expiresAtMs: now + cacheTtlMs, promise };
+    const entry = {
+      fingerprint,
+      expiresAtMs: now + cacheTtlMs,
+      promise,
+    };
     cache = entry;
-    promise.catch(() => {
-      if (cache === entry) cache = undefined;
-    });
+    promise.then(
+      (raw) => {
+        // Remember the payload only if the configuration did not change while
+        // discovery ran; otherwise the payload may describe the old config
+        // and must not be paired with the new one's signature.
+        if (discoveryConfigSignature() === configSignature) {
+          lastGood.set(fingerprint, { raw, configSignature });
+        }
+      },
+      () => {
+        if (cache === entry) cache = undefined;
+      },
+    );
     return promise;
+  };
+
+  // Callers wait at most waitMs. On expiry the shared discovery keeps running
+  // in the background (bounded by the hard deadline and its SIGTERM/SIGKILL
+  // cleanup) so its eventual result still fills the cache and last-good.
+  const waitForDiscovery = (promise: Promise<string>): Promise<string> =>
+    new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("Kimi provider discovery is still running.")),
+        waitMs,
+      );
+      timer.unref?.();
+      promise.then(
+        (raw) => {
+          clearTimeout(timer);
+          resolve(raw);
+        },
+        (error: unknown) => {
+          clearTimeout(timer);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    });
+
+  // Maps a discovery payload to the runtime auth, carrying the managed
+  // provider's apiKey (#24). Undefined when the payload has no managed
+  // provider record; the caller then consults config.toml for an api_key.
+  const mapPayload = async (
+    raw: unknown,
+    home: string,
+  ): Promise<KimiRuntimeAuth | undefined> => {
+    const fallback = defaultRuntimeAuth(home);
+    const payload = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const providers = isRecord(payload) ? payload.providers : undefined;
+    const provider = isRecord(providers)
+      ? providers["managed:kimi-code"]
+      : undefined;
+    if (!isRecord(provider)) return undefined;
+    const apiKey = nonEmptyString(provider.apiKey);
+    const withKey = (auth: KimiRuntimeAuth): KimiRuntimeAuth =>
+      apiKey === undefined ? auth : { ...auth, apiKey };
+    const oauth = provider.oauth;
+    if (
+      !isRecord(oauth) ||
+      oauth.storage !== "file" ||
+      typeof oauth.key !== "string" ||
+      !oauth.key.startsWith("oauth/")
+    ) {
+      // An API-key provider has no OAuth reference; its own base URL
+      // applies. Without a key the legacy default is kept unchanged.
+      if (apiKey === undefined) return fallback;
+      // An existing OAuth token in the default credential file keeps the
+      // default OAuth usage endpoint.
+      if (await hasOAuthAccessToken(fallback.credentialPath)) return withKey(fallback);
+      const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
+      return withKey({ ...fallback, usageUrl: `${baseUrl}/usages` });
+    }
+    const keyName = oauth.key.slice("oauth/".length);
+    if (keyName.length === 0 || posix.basename(keyName) !== keyName) {
+      return withKey(fallback);
+    }
+    const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
+    const oauthHost = normalizeBaseUrl(oauth.oauthHost);
+    return withKey({
+      credentialPath: join(home, ".kimi-code", "credentials", `${keyName}.json`),
+      usageUrl: `${baseUrl}/usages`,
+      ...(oauthHost === undefined ? {} : { oauthHost }),
+    });
   };
 
   return {
@@ -127,45 +248,38 @@ export function createKimiRuntimeAuthResolver(
         }
       };
       try {
-        const raw = await (options.readProviderList?.() ?? readProviderListCached());
-        const payload = typeof raw === "string" ? JSON.parse(raw) : raw;
-        const providers = isRecord(payload) ? payload.providers : undefined;
-        const provider = isRecord(providers)
-          ? providers["managed:kimi-code"]
-          : undefined;
-        if (!isRecord(provider)) return await configFallback();
-        const apiKey = nonEmptyString(provider.apiKey);
-        const withKey = (auth: KimiRuntimeAuth): KimiRuntimeAuth =>
-          apiKey === undefined ? auth : { ...auth, apiKey };
-        const oauth = provider.oauth;
-        if (
-          !isRecord(oauth) ||
-          oauth.storage !== "file" ||
-          typeof oauth.key !== "string" ||
-          !oauth.key.startsWith("oauth/")
-        ) {
-          // An API-key provider has no OAuth reference; its own base URL
-          // applies. Without a key the legacy default is kept unchanged.
-          if (apiKey === undefined) return fallback;
-          // Same binding as the config fallback: an existing OAuth token in the
-          // default credential file keeps the default OAuth usage endpoint.
-          if (await hasOAuthAccessToken(fallback.credentialPath)) return withKey(fallback);
-          const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
-          return withKey({ ...fallback, usageUrl: `${baseUrl}/usages` });
-        }
-        const keyName = oauth.key.slice("oauth/".length);
-        if (keyName.length === 0 || posix.basename(keyName) !== keyName) {
-          return withKey(fallback);
-        }
-        const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
-        const oauthHost = normalizeBaseUrl(oauth.oauthHost);
-        return withKey({
-          credentialPath: join(home, ".kimi-code", "credentials", `${keyName}.json`),
-          usageUrl: `${baseUrl}/usages`,
-          ...(oauthHost === undefined ? {} : { oauthHost }),
-        });
+        const raw =
+          options.readProviderList !== undefined
+            ? await options.readProviderList()
+            : await waitForDiscovery(readProviderListCached());
+        return (await mapPayload(raw, home)) ?? (await configFallback());
       } catch {
-        return await configFallback();
+        const stale =
+          options.readProviderList === undefined
+            ? lastGood.get(discoveryFingerprint())
+            : undefined;
+        if (
+          stale !== undefined &&
+          stale.configSignature === discoveryConfigSignature()
+        ) {
+          try {
+            const mapped = (await mapPayload(stale.raw, home)) ?? fallback;
+            // Account switch/logout mitigation: a remembered mapping whose
+            // credential file no longer exists is not reused. An API-key
+            // mapping does not depend on that file (#24).
+            if (existsSync(mapped.credentialPath) || mapped.apiKey !== undefined) {
+              return mapped;
+            }
+            lastGood.delete(discoveryFingerprint());
+          } catch {
+            // Unparseable remembered payload: fall through to the guess.
+          }
+        }
+        // An API key in config.toml still authenticates usage without
+        // discovery (#24), so it is not a bare guess.
+        const fromConfig = await configFallback();
+        if (fromConfig.apiKey !== undefined) return fromConfig;
+        return guessedRuntimeAuth(home);
       }
     },
   };
@@ -191,11 +305,23 @@ function discoveryFingerprint(): string {
   ]);
 }
 
-function defaultRuntimeAuth(home: string): KimiRuntimeAuth {
-  return {
-    credentialPath: join(home, ".kimi-code", "credentials", "kimi-code.json"),
-    usageUrl: `${DEFAULT_BASE_URL}/usages`,
-  };
+// Content hash of the config.toml Kimi reads: KIMI_CODE_HOME, else
+// <HOME>/.kimi-code. A missing file is its own signature; an unreadable file
+// gets a unique one so a remembered mapping is never reused on a guess.
+function discoveryConfigSignature(): string {
+  const kimiHome =
+    process.env.KIMI_CODE_HOME ||
+    join(process.env.HOME || homedir(), ".kimi-code");
+  try {
+    return createHash("sha256")
+      .update(readFileSync(join(kimiHome, "config.toml")))
+      .digest("hex");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? "absent"
+      : `unreadable:${String(Date.now())}:${Math.random()}`;
+  }
 }
 
 function kimiHome(home: string): string {
@@ -243,6 +369,13 @@ function parseManagedApiKey(
   }
   if (apiKey === undefined) return undefined;
   return baseUrl === undefined ? { apiKey } : { apiKey, baseUrl };
+}
+
+function defaultRuntimeAuth(home: string): KimiRuntimeAuth {
+  return {
+    credentialPath: join(home, ".kimi-code", "credentials", "kimi-code.json"),
+    usageUrl: `${DEFAULT_BASE_URL}/usages`,
+  };
 }
 
 function normalizeBaseUrl(value: unknown): string | undefined {

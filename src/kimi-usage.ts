@@ -11,6 +11,7 @@ import {
   refreshTokenOf,
 } from "./kimi-oauth-refresh.js";
 import {
+  isKimiDiscoveryGuess,
   resolveKimiRuntimeAuth,
   type KimiRuntimeAuth,
 } from "./kimi-runtime-auth.js";
@@ -43,6 +44,15 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     // nothing to refresh, so it never touches the OAuth endpoint.
     if (runtimeAuth.apiKey !== undefined) {
       return await readWithApiKey(fetchImpl, runtimeAuth.usageUrl, runtimeAuth.apiKey);
+    }
+    // Discovery failed and there is no last-good mapping: the legacy default
+    // file being absent, or present without an access token, does not prove
+    // the user is signed out (issue #29). A guess whose legacy file holds a
+    // usable token is still used: that is the legacy/API-key login's file.
+    if (isKimiDiscoveryGuess(runtimeAuth)) {
+      return errorUsage(
+        "Kimi provider discovery failed; could not determine the credential file. Retry.",
+      );
     }
     return { supported: true, usage: { status: "unauthenticated" } };
   }

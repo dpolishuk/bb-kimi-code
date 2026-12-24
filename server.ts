@@ -91,7 +91,17 @@ export default function plugin(bb: BbPluginApi) {
     displayName: "Kimi Code (local model)",
     complete: async (prompt, options) => generateKimiTitle(prompt, options),
     async status() {
-      const account = await readKimiAccountFromDisk();
+      let account: Awaited<ReturnType<typeof readKimiAccountFromDisk>>;
+      try {
+        account = await readKimiAccountFromDisk();
+      } catch {
+        // Discovery unavailable: don't claim the user must sign in.
+        return {
+          ready: false,
+          message:
+            "Kimi provider discovery failed; could not check the sign-in. Retry.",
+        };
+      }
       if (account !== null) return { ready: true };
       return {
         ready: false,

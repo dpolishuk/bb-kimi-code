@@ -2,6 +2,19 @@
 
 ## 2026-12-24
 
+* **Merge main (с #30) в PR #24 (usage по API-ключу)**: конфликты в
+  `src/kimi-runtime-auth.ts`, `src/kimi-usage.ts` и `kimi-runtime-auth.test.ts`
+  разрешены с сохранением обоих поведений. Из #30: ожидание discovery до 20 с при
+  жёстком дедлайне 60 с, last-good mapping с подписью SHA-256 `config.toml`,
+  снятой до старта discovery, и пометка legacy-догадки
+  (`isKimiDiscoveryGuess`), из-за которой сбой discovery не выглядит выходом из
+  аккаунта. Из #24: `apiKey` управляемого провайдера в результате resolver'а,
+  fallback на `api_key` из `config.toml` через `readTomlDocument` и zod-проверка
+  записей квот. Порядок при сбое discovery: last-good mapping (в том числе
+  API-key mapping, которому не нужен файл учётных данных), затем `api_key` из
+  `config.toml`, и только если ключа нет — legacy-догадка. В `readKimiUsage`
+  API-ключ проверяется раньше пометки догадки. Тесты обоих PR сохранены.
+
 * **K3.2 Flash для входа по API-ключу**: Kimi CLI 2.11.0 добавляет
   `kimi-code/k3.2-flash` в `config.toml` только после OAuth-входа, поэтому bb не
   показывал K3.2 пользователям с API-ключом. Плагин перед `model/list` и
@@ -9,6 +22,24 @@
   (только добавление, идемпотентно, конфиги с inline/dotted-определением моделей
   не трогаются, выключатель `BB_KIMI_MODEL_CONFIG=0`). Решение:
   [decisions/k32-flash-api-key-model-config.md](decisions/k32-flash-api-key-model-config.md).
+
+* **Fix #29: медленный `kimi provider list --json` больше не выглядит как выход из аккаунта**:
+  при managed scoped OAuth-входе (файл `kimi-code-env-<hash>.json`, без legacy
+  `kimi-code.json`) discovery с дедлайном 5 с падал по таймауту, resolver молча
+  возвращал legacy-путь, и `readKimiUsage` отдавал `unauthenticated`, а provider
+  health — `unauthenticated`. Теперь вызывающий ждёт discovery не дольше 20 с
+  (бюджет host-команд `provider.usage`/`provider.health` в bb 0.52.0 —
+  `COMMAND_TIMEOUT_MS = 30 s`), а сам процесс discovery продолжает работать в фоне
+  до жёсткого дедлайна 60 с и заполняет кэш и last-good. При сбое или истечении
+  ожидания используется последний успешный mapping того же окружения
+  (PATH/HOME/KIMI_CODE_HOME), если его файл учётных данных ещё существует; иначе
+  usage возвращает `error` с сообщением о повторе, а `readKimiAccountFromDisk`
+  бросает `KimiDiscoveryUnavailableError`, что bridge показывает как health
+  `unknown`. Настоящий выход из аккаунта (discovery отработал) по-прежнему
+  `unauthenticated`. Очистка процессов (SIGTERM → SIGKILL) и дедлайн quota gate
+  2,5 с не менялись. Аддендум в
+  [2026-11-28-kimi-scoped-oauth-usage](incidents/2026-11-28-kimi-scoped-oauth-usage.md).
+  Живая проверка на нагруженном macOS-хосте не выполнялась.
 
 ## 2026-12-15
 
