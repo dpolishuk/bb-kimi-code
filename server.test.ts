@@ -17,6 +17,16 @@ function registeredDeclaration() {
 }
 
 describe("the kimi-code provider declaration", () => {
+  it("passes the BB_KIMI_* kill switches through to the bridge process", () => {
+    expect(registeredDeclaration().env?.passthrough).toEqual(expect.arrayContaining([
+      "BB_KIMI_MODEL_CONFIG",
+      "BB_KIMI_QUOTA_GATE",
+      "BB_KIMI_BUSY_SHIM",
+      "BB_KIMI_FS_WRITE_SHIM",
+      "BB_KIMI_LIVE_OUTPUT_SHIM",
+    ]));
+  });
+
   it("registers the provider id and display name", () => {
     const declaration = registeredDeclaration();
     expect(declaration.id).toBe("kimi-code");

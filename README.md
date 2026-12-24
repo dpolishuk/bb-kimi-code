@@ -38,6 +38,15 @@ Everything Kimi Code exposes over ACP works in bb:
 - **Model picker** — the models Kimi Code reports (`kimi-code/k3`,
   `kimi-code/k3-256k`, `kimi-code/k3.1-pro`, `kimi-code/k3.1-pro-highspeed`,
   K2.8 Preview, K2.7 Code Highspeed, and more — as of CLI 2.4.1).
+  Kimi Code CLI adds newer managed models such as `kimi-code/k3.2-flash`
+  (K3.2 Flash) to `config.toml` only after an OAuth login; an API-key login
+  leaves them out. Before bb lists models or starts a session, the plugin
+  appends the missing `kimi-code/k3.2-flash` table to the Kimi `config.toml`
+  (`KIMI_CODE_HOME`, default `~/.kimi-code`). The edit only adds text, runs
+  once (it is skipped when the model is already defined), keeps the file
+  mode, and only applies to configs that use the `managed:kimi-code`
+  provider. Set `BB_KIMI_MODEL_CONFIG=0` to turn it off. The model definition
+  lives in `KIMI_K32_FLASH_MODEL` in `src/kimi-model-config.ts`.
 - **Thinking levels** — Low / High / Max map onto Kimi Code's `thinking`
   session option.
 - **Modes and `/plan`** — Default / Plan / Auto / YOLO in the composer footer,

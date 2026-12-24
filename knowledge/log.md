@@ -2,6 +2,14 @@
 
 ## 2026-12-24
 
+* **K3.2 Flash для входа по API-ключу**: Kimi CLI 2.11.0 добавляет
+  `kimi-code/k3.2-flash` в `config.toml` только после OAuth-входа, поэтому bb не
+  показывал K3.2 пользователям с API-ключом. Плагин перед `model/list` и
+  запусками сессий дописывает недостающую таблицу модели в config.toml Kimi
+  (только добавление, идемпотентно, конфиги с inline/dotted-определением моделей
+  не трогаются, выключатель `BB_KIMI_MODEL_CONFIG=0`). Решение:
+  [decisions/k32-flash-api-key-model-config.md](decisions/k32-flash-api-key-model-config.md).
+
 * **Fix #29: медленный `kimi provider list --json` больше не выглядит как выход из аккаунта**:
   при managed scoped OAuth-входе (файл `kimi-code-env-<hash>.json`, без legacy
   `kimi-code.json`) discovery с дедлайном 5 с падал по таймауту, resolver молча
