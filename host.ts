@@ -3,6 +3,7 @@ import { experimental_acpProviderBridge as acpProviderBridge, experimental_regis
 import { keepOnlyExistingAdditionalDirectories } from "./src/additional-directories.js";
 import { suppressHarnessAgentTitlesOnBridge } from "./src/agent-title-filter.js";
 import { kimiAcpDialect } from "./src/dialect.js";
+import { withKimiModelConfig } from "./src/kimi-model-config.js";
 import { withKimiInstallation } from "./src/kimi-installation.js";
 import { mapPlanPromptMode } from "./src/prompt-mode.js";
 import { gateQuotaExhaustedTurns } from "./src/quota-gate.js";
@@ -67,6 +68,12 @@ registerAcpDialect(kimiAcpDialect);
 // other request through; the shim only rewrites session-launch requests, so the
 // two never touch the same lines.
 //
+// K3.2 Flash for API-key logins: Kimi only writes that model into config.toml
+// after an OAuth login. `withKimiModelConfig` sits just outside the wire shim
+// and, before model/list and session launches reach the SDK, appends the
+// missing model table to the Kimi config.toml (additive, idempotent, skipped
+// when the model is already defined). BB_KIMI_MODEL_CONFIG=0 disables it.
+//
 // The outermost filter drops Kimi's replaceable agent title when it comes
 // from BB's harness-instruction prefix. BB then keeps its generated title or
 // user-prompt fallback; genuine Kimi-generated titles pass through unchanged.
@@ -74,11 +81,13 @@ export const experimental_providerBridge = suppressHarnessAgentTitlesOnBridge(
   gateQuotaExhaustedTurns(
     mapPlanPromptMode(
       withKimiInstallation(
-        routeKimiLaunchesThroughWireShim(keepOnlyExistingAdditionalDirectories(acpProviderBridge), {
-          busy: process.env.BB_KIMI_BUSY_SHIM !== "0",
-          fsWrite: process.env.BB_KIMI_FS_WRITE_SHIM !== "0",
-          liveOutput: process.env.BB_KIMI_LIVE_OUTPUT_SHIM !== "0",
-        }),
+        withKimiModelConfig(
+          routeKimiLaunchesThroughWireShim(keepOnlyExistingAdditionalDirectories(acpProviderBridge), {
+            busy: process.env.BB_KIMI_BUSY_SHIM !== "0",
+            fsWrite: process.env.BB_KIMI_FS_WRITE_SHIM !== "0",
+            liveOutput: process.env.BB_KIMI_LIVE_OUTPUT_SHIM !== "0",
+          }),
+        ),
       ),
     ),
     { enabled: process.env.BB_KIMI_QUOTA_GATE !== "0" },
