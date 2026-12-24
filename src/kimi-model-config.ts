@@ -99,17 +99,17 @@ function escapeRegExp(value: string): string {
 function definesModel(text: string, model: KimiManagedModel): boolean {
   const alias = escapeRegExp(model.alias);
   const aliasHeader = new RegExp(
-    "^\\s*\\[\\s*models\\s*\\.\\s*(?:\"" + alias + "\"|'" + alias + "')\\s*\\]",
+    "^\\s*\\[\\s*(?:models|\"models\"|\'models\')\\s*\\.\\s*(?:\"" + alias + "\"|'" + alias + "'|" + alias + ")\\s*\\]",
     "m",
   );
   if (aliasHeader.test(text)) return true;
   const id = escapeRegExp(model.model);
-  return new RegExp("^\\s*model\\s*=\\s*(?:\"" + id + "\"|'" + id + "')\\s*(?:#.*)?$", "m").test(text);
+  return new RegExp("^\\s*(?:model|\"model\"|\'model\')\\s*=\\s*(?:\"" + id + "\"|'" + id + "')\\s*(?:#.*)?$", "m").test(text);
 }
 
 function usesProvider(text: string, provider: string): boolean {
   const name = escapeRegExp(provider);
-  return new RegExp("^\\s*\\[\\s*providers\\s*\\.\\s*(?:\"" + name + "\"|'" + name + "')\\s*\\]", "m").test(text);
+  return new RegExp("^\\s*\\[\\s*(?:providers|\"providers\"|\'providers\')\\s*\\.\\s*(?:\"" + name + "\"|'" + name + "')\\s*\\]", "m").test(text);
 }
 
 // Cheap structural check: balanced brackets/braces outside strings and no

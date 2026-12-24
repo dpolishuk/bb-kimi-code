@@ -124,6 +124,21 @@ api_key = "x"
     }
   });
 
+  it("recognizes quoted TOML key segments in table headers and model properties", () => {
+    for (const extra of [
+      '["models"."kimi-code/k3.2-flash"]\nprovider = "managed:kimi-code"\nmodel = "k3.2-flash"\n',
+      '[models."kimi-code/other"]\nprovider = "managed:kimi-code"\n"model" = "k3.2-flash"\n',
+    ]) {
+      const text = API_KEY_CONFIG + "\n" + extra;
+      const dir = home(text);
+      expect(ensureKimiModelsInConfig(dir), extra).toBe("present");
+      expect(readFileSync(join(dir, "config.toml"), "utf8")).toBe(text);
+    }
+    const quotedProvider = API_KEY_CONFIG.replace('[providers."managed:kimi-code"]', '["providers"."managed:kimi-code"]');
+    const dir = home(quotedProvider);
+    expect(ensureKimiModelsInConfig(dir)).toBe("added");
+  });
+
 describe("withKimiModelConfig", () => {
   it("ensures the model before forwarding model/list and session launches", () => {
     const dir = home(API_KEY_CONFIG);
