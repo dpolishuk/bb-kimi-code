@@ -520,6 +520,69 @@ process.stdout.write(${JSON.stringify(JSON.stringify(SCOPED_PAYLOAD))});
   });
 });
 
+
+describe("Kimi provider discovery cache follows config.toml", () => {
+  // Codex review of e05ad1a (merge of #30 into #24): a rotated api_key must not
+  // be served from the TTL cache of the previous discovery payload.
+  it("respawns discovery within the TTL after config.toml changes", async () => {
+    const home = mkdtempSync(join(tmpdir(), "kimi-cache-config-home-"));
+    const binDir = mkdtempSync(join(tmpdir(), "kimi-cache-config-bin-"));
+    const counterFile = join(binDir, "count");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    mkdirSync(join(home, ".kimi-code"), { recursive: true });
+    const payloadFor = (key: string) =>
+      JSON.stringify(
+        JSON.stringify({
+          providers: {
+            "managed:kimi-code": {
+              baseUrl: "https://api.kimi.ai/coding/v1",
+              type: "kimi",
+              apiKey: key,
+            },
+          },
+        }),
+      );
+    writeFakeKimi(
+      binDir,
+      [
+        'const fs = require("node:fs");',
+        "fs.appendFileSync(" + JSON.stringify(counterFile) + ', "x");',
+        "const cfg = fs.readFileSync(" + JSON.stringify(configPath) + ', "utf8");',
+        'const key = cfg.includes("key-b") ? "sk-kimi-test-key-b" : "sk-kimi-test-key-a";',
+        'process.stdout.write(key === "sk-kimi-test-key-b" ? ' +
+          payloadFor("sk-kimi-test-key-b") +
+          " : " +
+          payloadFor("sk-kimi-test-key-a") +
+          ");",
+        "",
+      ].join("\n"),
+    );
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("PATH", binDir);
+    try {
+      writeFileSync(configPath, 'api_key = "key-a"\n');
+      const resolver = createKimiRuntimeAuthResolver();
+      const first = await resolver.resolveKimiRuntimeAuth({ home });
+      expect(first.apiKey).toBe("sk-kimi-test-key-a");
+      // Unchanged config: served from cache, no respawn.
+      await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toMatchObject({
+        apiKey: "sk-kimi-test-key-a",
+      });
+      expect(readFileSync(counterFile, "utf8")).toBe("x");
+      // Rotated key: the cached payload is stale, discovery runs again.
+      writeFileSync(configPath, 'api_key = "key-b"\n');
+      await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toMatchObject({
+        apiKey: "sk-kimi-test-key-b",
+      });
+      expect(readFileSync(counterFile, "utf8")).toBe("xx");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+      rmSync(binDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("Kimi runtime auth API-key discovery", () => {
   const KEY = "sk-kimi-test-key-0001";
 

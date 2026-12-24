@@ -87,7 +87,12 @@ export function createKimiRuntimeAuthResolver(
     discovery.killEscalationMs ?? PROVIDER_LIST_KILL_ESCALATION_MS;
   const cacheTtlMs = discovery.cacheTtlMs ?? PROVIDER_LIST_CACHE_TTL_MS;
   let cache:
-    | { fingerprint: string; expiresAtMs: number; promise: Promise<string> }
+    | {
+        fingerprint: string;
+        configSignature: string;
+        expiresAtMs: number;
+        promise: Promise<string>;
+      }
     | undefined;
   // Last successfully parsed discovery payload per fingerprint. Unlike the TTL
   // cache it survives expiry and failed re-discoveries, so a transient failure
@@ -107,15 +112,19 @@ export function createKimiRuntimeAuthResolver(
   const readProviderListCached = (): Promise<string> => {
     const fingerprint = discoveryFingerprint();
     const now = Date.now();
+    // Signature of the configuration as it is when discovery starts. A cached
+    // payload is reused only while config.toml is unchanged too: the payload
+    // carries the managed provider's apiKey, base URL and OAuth reference, and
+    // a config change can rotate the key or select another provider.
+    const configSignature = discoveryConfigSignature();
     if (
       cache !== undefined &&
       cache.fingerprint === fingerprint &&
+      cache.configSignature === configSignature &&
       cache.expiresAtMs > now
     ) {
       return cache.promise;
     }
-    // Signature of the configuration as it is when discovery starts.
-    const configSignature = discoveryConfigSignature();
     const promise = readKimiProviderList({ timeoutMs, killEscalationMs }).then(
       (raw) => {
         // A zero exit with malformed JSON is a failed discovery, not a
@@ -128,6 +137,7 @@ export function createKimiRuntimeAuthResolver(
     );
     const entry = {
       fingerprint,
+      configSignature,
       expiresAtMs: now + cacheTtlMs,
       promise,
     };

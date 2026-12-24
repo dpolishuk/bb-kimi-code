@@ -2,6 +2,13 @@
 
 ## 2026-12-24
 
+* **Кэш discovery учитывает `config.toml` (ревью Codex на merge #30 в #24)**: TTL-кэш
+  результата `kimi provider list --json` проверял только отпечаток окружения
+  (PATH/HOME/KIMI_CODE_HOME), поэтому после смены или ротации `api_key` в том же
+  профиле usage до 5 минут отправлял прежний ключ. Теперь запись кэша хранит
+  SHA-256 `config.toml`, и при несовпадении discovery запускается заново.
+  Тест: `respawns discovery within the TTL after config.toml changes`.
+
 * **Merge main (с #30) в PR #24 (usage по API-ключу)**: конфликты в
   `src/kimi-runtime-auth.ts`, `src/kimi-usage.ts` и `kimi-runtime-auth.test.ts`
   разрешены с сохранением обоих поведений. Из #30: ожидание discovery до 20 с при
