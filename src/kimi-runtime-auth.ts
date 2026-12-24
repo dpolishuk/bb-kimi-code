@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, posix } from "node:path";
 
@@ -77,7 +78,11 @@ export function createKimiRuntimeAuthResolver(
   // Last successfully parsed discovery payload per fingerprint. Unlike the TTL
   // cache it survives expiry and failed re-discoveries, so a transient failure
   // reuses the last known mapping while PATH/HOME/KIMI_CODE_HOME still match.
-  const lastGood = new Map<string, string>();
+  // Each remembered payload is stored with a signature of the config.toml the
+  // discovery read, so it is reused only while the environment AND the
+  // configuration still match (issue #29). A config change can select another
+  // scoped credential or endpoint while the old credential file still exists.
+  const lastGood = new Map<string, { raw: string; configSignature: string }>();
 
   // Discovery spawns a process, so the raw payload is reused for a short TTL
   // instead of re-running `kimi provider list --json` on every turn, usage and
@@ -113,7 +118,10 @@ export function createKimiRuntimeAuthResolver(
     cache = entry;
     promise.then(
       (raw) => {
-        lastGood.set(fingerprint, raw);
+        lastGood.set(fingerprint, {
+          raw,
+          configSignature: discoveryConfigSignature(),
+        });
       },
       () => {
         if (cache === entry) cache = undefined;
@@ -193,9 +201,12 @@ export function createKimiRuntimeAuthResolver(
           options.readProviderList === undefined
             ? lastGood.get(discoveryFingerprint())
             : undefined;
-        if (stale !== undefined) {
+        if (
+          stale !== undefined &&
+          stale.configSignature === discoveryConfigSignature()
+        ) {
           try {
-            const mapped = mapPayload(stale, home) ?? fallback;
+            const mapped = mapPayload(stale.raw, home) ?? fallback;
             // Account switch/logout mitigation: a remembered mapping whose
             // credential file no longer exists is not reused.
             if (existsSync(mapped.credentialPath)) return mapped;
@@ -228,6 +239,25 @@ function discoveryFingerprint(): string {
     process.env.HOME ?? "",
     process.env.KIMI_CODE_HOME ?? "",
   ]);
+}
+
+// Content hash of the config.toml Kimi reads: KIMI_CODE_HOME, else
+// <HOME>/.kimi-code. A missing file is its own signature; an unreadable file
+// gets a unique one so a remembered mapping is never reused on a guess.
+function discoveryConfigSignature(): string {
+  const kimiHome =
+    process.env.KIMI_CODE_HOME ||
+    join(process.env.HOME || homedir(), ".kimi-code");
+  try {
+    return createHash("sha256")
+      .update(readFileSync(join(kimiHome, "config.toml")))
+      .digest("hex");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "ENOENT" || code === "ENOTDIR"
+      ? "absent"
+      : `unreadable:${String(Date.now())}:${Math.random()}`;
+  }
 }
 
 function defaultRuntimeAuth(home: string): KimiRuntimeAuth {

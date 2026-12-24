@@ -629,4 +629,53 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     expect(after).toEqual(fallback());
     expect(isKimiDiscoveryGuess(after)).toBe(true);
   });
+
+  // CodeRabbit review of PR #30.
+  const legacyPath = () => join(home, ".kimi-code", "credentials", "kimi-code.json");
+
+  it("throws (health unknown) when discovery fails and the guessed legacy file exists but holds no usable credential", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(legacyPath(), JSON.stringify({ access_token: "stale", expires_at: 1 }));
+    await expect(readKimiAccountFromDisk()).rejects.toBeInstanceOf(KimiDiscoveryUnavailableError);
+  });
+
+  it("still reports the account when discovery fails but the guessed legacy file holds a usable credential", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(legacyPath(), JSON.stringify({ access_token: "legacy", expires_at: 9999999999 }));
+    await expect(readKimiAccountFromDisk()).resolves.toEqual({ email: null });
+  });
+
+  it("returns a retryable usage error when discovery fails and the guessed legacy file exists without an access token", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(legacyPath(), JSON.stringify({ refresh_token: "r" }));
+    await expect(readKimiUsage()).resolves.toMatchObject({ usage: { status: "error" } });
+  });
+
+  it("reports usage from the guessed legacy file when discovery fails and that file holds a usable token", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(legacyPath(), JSON.stringify({ access_token: "legacy", expires_at: 9999999999 }));
+    await expect(readKimiUsage()).resolves.toMatchObject({ usage: { status: "ok" } });
+  });
+
+  it("does not reuse a last good mapping after config.toml changed", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    writeFakeKimi(binDir, succeedOnceThenFail());
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+    writeFileSync(configPath, 'default_model = "b"\n');
+    const after = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(after).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(after)).toBe(true);
+  });
+
+  it("reuses a last good mapping while config.toml is unchanged", async () => {
+    setup("");
+    writeFileSync(join(home, ".kimi-code", "config.toml"), 'default_model = "a"\n');
+    writeFakeKimi(binDir, succeedOnceThenFail());
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+    await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+  });
 });

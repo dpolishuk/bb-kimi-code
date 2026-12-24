@@ -40,8 +40,10 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   let token = accessTokenOf(credentials);
   if (credentials === undefined || token === undefined) {
     // Discovery failed and there is no last-good mapping: the legacy default
-    // file being absent does not prove the user is signed out (issue #29).
-    if (credentials === undefined && isKimiDiscoveryGuess(runtimeAuth)) {
+    // file being absent, or present without an access token, does not prove
+    // the user is signed out (issue #29). A guess whose legacy file holds a
+    // usable token is still used: that is the legacy/API-key login's file.
+    if (isKimiDiscoveryGuess(runtimeAuth)) {
       return errorUsage(
         "Kimi provider discovery failed; could not determine the credential file. Retry.",
       );

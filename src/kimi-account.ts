@@ -88,14 +88,11 @@ export async function readKimiAccountFromDisk(options: {
   const account = readKimiAccount({ credentials, configToml, now: Date.now() });
   // Discovery failed (timeout, still running past the caller's wait, spawn
   // failure) and no last-good mapping exists: the legacy default file being
-  // absent does not prove the user is signed out (issue #29). Throwing maps to
-  // provider health status "unknown" in the ACP bridge, instead of
+  // absent, or present without a usable credential, does not prove the user is
+  // signed out (issue #29): the real scoped file is unknown either way.
+  // Throwing maps to provider health status "unknown" in the ACP bridge, instead of
   // "unauthenticated" which `null` would produce.
-  if (
-    account === null &&
-    credentials === undefined &&
-    isKimiDiscoveryGuess(runtimeAuth)
-  ) {
+  if (account === null && isKimiDiscoveryGuess(runtimeAuth)) {
     throw new KimiDiscoveryUnavailableError();
   }
   return account;
