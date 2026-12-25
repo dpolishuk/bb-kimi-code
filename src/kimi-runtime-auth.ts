@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -127,7 +128,7 @@ export function createKimiRuntimeAuthResolver(
   // fallback when the cached or remembered payload is reused later.
   const lastGood = new Map<
     string,
-    { raw: string; configSignature: string; rediscovery: boolean }
+    { payload: unknown; configSignature: string; rediscovery: boolean }
   >();
 
   // Discovery spawns a process, so the raw payload is reused for a short TTL
@@ -158,8 +159,8 @@ export function createKimiRuntimeAuthResolver(
         // cacheable payload: parsing here rejects the shared promise, so the
         // eviction below drops the entry and the next call respawns instead
         // of serving the broken string for the rest of the TTL.
-        JSON.parse(raw);
-        return { raw, configSignature, rediscovery };
+        const payload = parseDiscoveryPayload(raw);
+        return { payload, configSignature, rediscovery };
       },
     );
     const entry = {
@@ -170,12 +171,12 @@ export function createKimiRuntimeAuthResolver(
     };
     cache = entry;
     promise.then(
-      ({ raw }) => {
+      ({ payload }) => {
         // Remember the payload only if the configuration did not change while
         // discovery ran; otherwise the payload may describe the old config
         // and must not be paired with the new one's signature.
         if (discoveryConfigSignature() === configSignature) {
-          lastGood.set(fingerprint, { raw, configSignature, rediscovery });
+          lastGood.set(fingerprint, { payload, configSignature, rediscovery });
         }
       },
       () => {
@@ -218,22 +219,13 @@ export function createKimiRuntimeAuthResolver(
     home: string,
   ): Promise<KimiRuntimeAuth | undefined> => {
     const fallback = defaultRuntimeAuth(home);
-    const payload = typeof raw === "string" ? JSON.parse(raw) : raw;
-    const providers = isRecord(payload) ? payload.providers : undefined;
-    const provider = isRecord(providers)
-      ? providers["managed:kimi-code"]
-      : undefined;
-    if (!isRecord(provider)) return undefined;
+    const provider = managedProviderOf(raw);
+    if (provider === undefined) return undefined;
     const apiKey = nonEmptyString(provider.apiKey);
     const withKey = (auth: KimiRuntimeAuth): KimiRuntimeAuth =>
       apiKey === undefined ? auth : { ...auth, apiKey };
-    const oauth = provider.oauth;
-    if (
-      !isRecord(oauth) ||
-      oauth.storage !== "file" ||
-      typeof oauth.key !== "string" ||
-      !oauth.key.startsWith("oauth/")
-    ) {
+    const oauthRef = scopedOAuthReference(provider);
+    if (oauthRef === undefined) {
       // An API-key provider has no OAuth reference; its own base URL
       // applies. Without a key the legacy default is kept unchanged.
       if (apiKey === undefined) return fallback;
@@ -251,12 +243,10 @@ export function createKimiRuntimeAuthResolver(
         apiKeyUsageUrl,
       };
     }
-    const keyName = oauth.key.slice("oauth/".length);
-    if (keyName.length === 0 || posix.basename(keyName) !== keyName) {
-      return withKey(fallback);
-    }
+    const keyName = oauthRef.keyName;
+    if (keyName === undefined) return withKey(fallback);
     const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
-    const oauthHost = normalizeBaseUrl(oauth.oauthHost);
+    const oauthHost = normalizeBaseUrl(oauthRef.oauthHost);
     return withKey({
       credentialPath: join(home, ".kimi-code", "credentials", `${keyName}.json`),
       usageUrl: `${baseUrl}/usages`,
@@ -298,16 +288,24 @@ export function createKimiRuntimeAuthResolver(
           return fallback;
         }
       };
+      // Set once this call has discarded a discovery result because
+      // config.toml changed. A last-good mapping used by this call is then
+      // judged like a rediscovery result.
+      let configChangedDuringCall = false;
       try {
         if (options.readProviderList !== undefined) {
           const raw = await options.readProviderList();
-          return (await mapPayload(raw, home)) ?? (await configFallback());
+          const payload = typeof raw === "string" ? parseDiscoveryPayload(raw) : raw;
+          return (await mapPayload(payload, home)) ?? (await configFallback());
         }
         // One wait budget per resolver call: a rediscovery after a config
         // change only gets what is left of waitMs, so the caller never waits
         // longer than the documented bound. The discovery process itself still
         // continues in the background and fills the cache.
         const waitDeadlineMs = Date.now() + waitMs;
+        // Set once this call has discarded a discovery result because
+        // config.toml changed. Every later result of this call, including a
+        // last-good mapping, is then judged like a rediscovery result.
         for (let attempt = 0; ; attempt += 1) {
           const remainingMs = waitDeadlineMs - Date.now();
           if (attempt > 0 && remainingMs <= 0) {
@@ -324,7 +322,7 @@ export function createKimiRuntimeAuthResolver(
           // Discover again for the new config once; if the config changed
           // again, treat it as a failed discovery for the current config.
           if (result.configSignature === discoveryConfigSignature()) {
-            const discovered = await mapPayload(result.raw, home);
+            const discovered = await mapPayload(result.payload, home);
             const mapped = discovered ?? (await configFallback());
             // mapPayload and configFallback read files asynchronously; re-check
             // so a config change during that await does not return a mapping
@@ -335,15 +333,19 @@ export function createKimiRuntimeAuthResolver(
               // managed provider, the legacy default credential file (or the
               // config api_key fallback on it) is not known to belong to the
               // account this call started for, so it is an unbound fallback.
+              // The retry may join a discovery that another caller started as
+              // its first attempt (rediscovery: false), so this call's own
+              // retry also makes the legacy fallback unbound.
               if (
-                result.rediscovery &&
-                !namesScopedOAuthCredential(result.raw)
+                (attempt > 0 || result.rediscovery) &&
+                !namesScopedOAuthCredential(result.payload)
               ) {
                 unboundFallbacks.add(mapped);
               }
               return mapped;
             }
           }
+          configChangedDuringCall = true;
           if (attempt >= 1) {
             throw new Error("Kimi configuration changed during provider discovery.");
           }
@@ -358,7 +360,7 @@ export function createKimiRuntimeAuthResolver(
           stale.configSignature === discoveryConfigSignature()
         ) {
           try {
-            const mapped = (await mapPayload(stale.raw, home)) ?? fallback;
+            const mapped = (await mapPayload(stale.payload, home)) ?? fallback;
             // Account switch/logout mitigation: a remembered mapping whose
             // credential file no longer exists is not reused. An API-key
             // mapping does not depend on that file (#24).
@@ -368,8 +370,8 @@ export function createKimiRuntimeAuthResolver(
               (existsSync(mapped.credentialPath) || mapped.apiKey !== undefined)
             ) {
               if (
-                stale.rediscovery &&
-                !namesScopedOAuthCredential(stale.raw)
+                (stale.rediscovery || configChangedDuringCall) &&
+                !namesScopedOAuthCredential(stale.payload)
               ) {
                 unboundFallbacks.add(mapped);
               }
@@ -407,27 +409,37 @@ export function createKimiRuntimeAuthResolver(
 // A discovery payload together with the signature of the config.toml taken
 // before that discovery started.
 interface DiscoveryResult {
-  raw: string;
+  // Parsed once at the discovery boundary; mapping and the unbound check
+  // both read this value instead of parsing the JSON again.
+  payload: unknown;
   configSignature: string;
   // Started by a rediscovery after config.toml changed mid-discovery.
   rediscovery: boolean;
 }
 
-// True when the discovery payload names a scoped OAuth credential file for the
-// managed provider (the same check mapPayload uses to select that file). Any
-// other payload maps to the legacy default credential file.
-function namesScopedOAuthCredential(raw: string): boolean {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    return false;
-  }
+// Discovery output is untrusted process output: parse it once here. The shape
+// stays loose because mapPayload inspects each field itself; malformed JSON
+// still throws, which the discovery cache treats as a failed discovery.
+const discoveryPayloadSchema = z.unknown();
+
+function parseDiscoveryPayload(raw: string): unknown {
+  return discoveryPayloadSchema.parse(JSON.parse(raw));
+}
+
+function managedProviderOf(payload: unknown): Record<string, unknown> | undefined {
   const providers = isRecord(payload) ? payload.providers : undefined;
   const provider = isRecord(providers)
     ? providers["managed:kimi-code"]
     : undefined;
-  if (!isRecord(provider)) return false;
+  return isRecord(provider) ? provider : undefined;
+}
+
+// The scoped OAuth credential file name of the managed provider, or undefined
+// when the provider names no usable scoped file (mapPayload then keeps the
+// legacy default credential file).
+function scopedOAuthReference(
+  provider: Record<string, unknown>,
+): { keyName: string | undefined; oauthHost: unknown } | undefined {
   const oauth = provider.oauth;
   if (
     !isRecord(oauth) ||
@@ -435,10 +447,27 @@ function namesScopedOAuthCredential(raw: string): boolean {
     typeof oauth.key !== "string" ||
     !oauth.key.startsWith("oauth/")
   ) {
-    return false;
+    return undefined;
   }
   const keyName = oauth.key.slice("oauth/".length);
-  return keyName.length > 0 && posix.basename(keyName) === keyName;
+  // An unusable file name keeps the legacy default credential file.
+  return {
+    keyName:
+      keyName.length > 0 && posix.basename(keyName) === keyName
+        ? keyName
+        : undefined,
+    oauthHost: oauth.oauthHost,
+  };
+}
+
+// True when the discovery payload names a scoped OAuth credential file for the
+// managed provider. Any other payload maps to the legacy default credential file.
+function namesScopedOAuthCredential(payload: unknown): boolean {
+  const provider = managedProviderOf(payload);
+  return (
+    provider !== undefined &&
+    scopedOAuthReference(provider)?.keyName !== undefined
+  );
 }
 
 const sharedResolver = createKimiRuntimeAuthResolver();

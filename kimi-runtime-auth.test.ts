@@ -1394,6 +1394,49 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     );
   const okBody = { usages: { limit_5h: { used_ratio: 0.1 } } };
 
+
+  // CodeRabbit review of 05a3098: a retry that joins another caller's
+  // concurrent first discovery (started with rediscovery: false) must still
+  // return an unbound legacy fallback.
+  it("marks the legacy fallback unbound when a retry joins another caller's first discovery", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const counter = join(binDir, "spawns");
+    writeFakeKimi(
+      binDir,
+      "const fs = require('node:fs');\nconst counter = " + JSON.stringify(counter) + ";\n" +
+        "const n = fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').length : 0;\n" +
+        "fs.appendFileSync(counter, 'x');\n" +
+        "if (n === 0) {\n" + delayedScoped(1_500) + "} else " +
+        "if (n === 1) {\n  process.stdout.write(" + emptyProviders + ");\n  process.exit(0);\n} else {\n" +
+        "  process.exit(1);\n}\n",
+    );
+    const resolver = createKimiRuntimeAuthResolver();
+    // Caller A starts discovery under config "a".
+    const callerA = resolver.resolveKimiRuntimeAuth({ home });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // The config changes to "b", and caller B starts a first discovery under "b".
+    writeFileSync(configPath, 'default_model = "b"\n');
+    const callerB = resolver.resolveKimiRuntimeAuth({ home });
+    const [a, b] = await Promise.all([callerA, callerB]);
+    // Exactly two discoveries ran: A's first one and B's one, which A's retry joined.
+    expect(readFileSync(counter, "utf8")).toBe("xx");
+    expect(b).toEqual(fallback());
+    expect(isKimiUnboundFallback(b)).toBe(false);
+    expect(a).toEqual(fallback());
+    expect(isKimiUnboundFallback(a)).toBe(true);
+
+    const expired = expiredLegacy();
+    writeFileSync(legacyPath(), expired);
+    const calls: string[] = [];
+    await expect(
+      readKimiUsage({ runtimeAuth: a, fetchImpl: recordingFetch(calls) }),
+    ).resolves.toMatchObject({ usage: { status: "error" } });
+    expect(calls).toEqual([]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  }, 10_000);
+
   it("keeps the unbound marker when the cached rediscovery result is reused", async () => {
     setup("");
     writeFileSync(join(home, ".kimi-code", "config.toml"), 'default_model = "a"\n');
