@@ -12,6 +12,7 @@ import {
 } from "./kimi-oauth-refresh.js";
 import {
   isKimiDiscoveryGuess,
+  isKimiResolvedAfterConfigChange,
   isKimiUnboundFallback,
   resolveKimiRuntimeAuth,
   type KimiRuntimeAuth,
@@ -48,6 +49,18 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const runtimeAuth = options.runtimeAuth ?? (await resolveKimiRuntimeAuth());
+  // A result resolved after config.toml changed during this call's discovery
+  // may describe the successor account rather than the one the caller started
+  // with, so the quota gate treats it like an unbound fallback: no refresh,
+  // and its usage (OAuth or API key) does not veto a turn.
+  const gateAfterConfigChange =
+    options.ignoreUnboundFallbackUsage === true &&
+    isKimiResolvedAfterConfigChange(runtimeAuth);
+  const notBoundError = (): ProviderUsageResult =>
+    errorUsage(
+      "Kimi provider discovery failed; the fallback credential is not bound to this account. Retry.",
+    );
+  if (gateAfterConfigChange) return notBoundError();
   const rawCredentials =
     options.credentials ?? (await readCredentialsFile(runtimeAuth.credentialPath));
   const credentials = parseCredentials(rawCredentials);
@@ -126,12 +139,7 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   if (unboundFallback && options.ignoreUnboundFallbackUsage === true) {
     // The legacy windows are not trusted for gating; the configured API key's
     // own usage still is.
-    return (
-      (await unboundApiKeyUsage()) ??
-      errorUsage(
-        "Kimi provider discovery failed; the fallback credential is not bound to this account. Retry.",
-      )
-    );
+    return (await unboundApiKeyUsage()) ?? notBoundError();
   }
   if (canRefresh && needsRefresh(credentials, now())) {
     const outcome = await refresh(token, false);

@@ -12,6 +12,7 @@ import { readKimiUsage } from "./src/kimi-usage.js";
 import {
   createKimiRuntimeAuthResolver,
   isKimiDiscoveryGuess,
+  isKimiResolvedAfterConfigChange,
   isKimiUnboundFallback,
   resolveKimiRuntimeAuth,
 } from "./src/kimi-runtime-auth.js";
@@ -586,6 +587,27 @@ describe("Kimi provider discovery cache follows config.toml", () => {
 
 describe("Kimi runtime auth API-key discovery", () => {
   const KEY = "sk-kimi-test-key-0001";
+
+
+  // CodeRabbit review of 8badc9f: an unusable scoped OAuth file name must not
+  // drop the API key's own endpoint.
+  it("keeps the API key's own usage endpoint when the scoped OAuth file name is unusable", async () => {
+    const result = await resolveKimiRuntimeAuth({
+      home: HOME,
+      readProviderList: async () => ({
+        providers: {
+          "managed:kimi-code": {
+            baseUrl: "https://api.kimi.ai/coding/v1",
+            apiKey: KEY,
+            oauth: { storage: "file", key: "oauth/../../secret" },
+          },
+        },
+      }),
+    });
+    expect(result.apiKey).toBe(KEY);
+    expect(result.credentialPath).toBe(join(HOME, ".kimi-code", "credentials", "kimi-code.json"));
+    expect(result.apiKeyUsageUrl).toBe("https://api.kimi.ai/coding/v1/usages");
+  });
 
   it("carries the managed provider's apiKey and base URL when there is no OAuth reference", async () => {
     const result = await resolveKimiRuntimeAuth({
@@ -1403,22 +1425,52 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     const configPath = join(home, ".kimi-code", "config.toml");
     writeFileSync(configPath, 'default_model = "a"\n');
     const counter = join(binDir, "spawns");
+    const readyA = join(binDir, "ready-a");
+    const startedB = join(binDir, "started-b");
+    const releaseA = join(binDir, "release-a");
+    // Child A (the first spawn) announces readiness and stays pending until the
+    // test releases it, which happens only after child B has started. Child B
+    // announces its start and returns the empty provider list. Roles come from
+    // the spawn order, which the markers enforce, not from timing.
     writeFakeKimi(
       binDir,
-      "const fs = require('node:fs');\nconst counter = " + JSON.stringify(counter) + ";\n" +
+      "const fs = require('node:fs');\n" +
+        "const counter = " + JSON.stringify(counter) + ";\n" +
         "const n = fs.existsSync(counter) ? fs.readFileSync(counter, 'utf8').length : 0;\n" +
         "fs.appendFileSync(counter, 'x');\n" +
-        "if (n === 0) {\n" + delayedScoped(1_500) + "} else " +
-        "if (n === 1) {\n  process.stdout.write(" + emptyProviders + ");\n  process.exit(0);\n} else {\n" +
-        "  process.exit(1);\n}\n",
+        "if (n === 0) {\n" +
+        "  fs.writeFileSync(" + JSON.stringify(readyA) + ", '1');\n" +
+        "  const poll = setInterval(() => {\n" +
+        "    if (!fs.existsSync(" + JSON.stringify(releaseA) + ")) return;\n" +
+        "    clearInterval(poll);\n" +
+        "    process.stdout.write(" + scopedJson + ");\n" +
+        "    process.exit(0);\n" +
+        "  }, 10);\n" +
+        "} else if (n === 1) {\n" +
+        "  fs.writeFileSync(" + JSON.stringify(startedB) + ", '1');\n" +
+        "  process.stdout.write(" + emptyProviders + ");\n" +
+        "  process.exit(0);\n" +
+        "} else {\n" +
+        "  process.exit(1);\n" +
+        "}\n",
     );
+    const waitForFile = async (path: string) => {
+      const deadline = Date.now() + 8_000;
+      while (!existsSync(path)) {
+        if (Date.now() > deadline) throw new Error("marker not written: " + path);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
     const resolver = createKimiRuntimeAuthResolver();
     // Caller A starts discovery under config "a".
     const callerA = resolver.resolveKimiRuntimeAuth({ home });
-    await new Promise((resolve) => setTimeout(resolve, 400));
+    await waitForFile(readyA);
     // The config changes to "b", and caller B starts a first discovery under "b".
     writeFileSync(configPath, 'default_model = "b"\n');
     const callerB = resolver.resolveKimiRuntimeAuth({ home });
+    await waitForFile(startedB);
+    // Release A: its scoped result describes config "a", so A retries and joins B.
+    writeFileSync(releaseA, "1");
     const [a, b] = await Promise.all([callerA, callerB]);
     // Exactly two discoveries ran: A's first one and B's one, which A's retry joined.
     expect(readFileSync(counter, "utf8")).toBe("xx");
@@ -1435,6 +1487,66 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     ).resolves.toMatchObject({ usage: { status: "error" } });
     expect(calls).toEqual([]);
     expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  }, 10_000);
+
+
+  // CodeRabbit review of 8badc9f: when config.toml changed during discovery,
+  // the result describes the configuration after the change and may belong to
+  // a successor account, so the quota gate must not refresh it or use its
+  // usage. A later call that starts under the new config is not affected.
+  it("marks a scoped rediscovery result as resolved after the config change for the quota gate", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const marker = join(binDir, "seen");
+    const other = {
+      credentialPath: join(home, ".kimi-code", "credentials", "kimi-code-env-other.json"),
+      usageUrl: "https://api.kimi.ai/coding/v1/usages",
+    };
+    writeFileSync(
+      other.credentialPath,
+      JSON.stringify({ access_token: "other-access", refresh_token: "other-refresh", expires_at: 1 }),
+    );
+    writeFakeKimi(
+      binDir,
+      'const fs = require("node:fs");\nconst marker = ' + JSON.stringify(marker) + ';\n' +
+        'if (fs.existsSync(marker)) {\n  process.stdout.write(' +
+        JSON.stringify(JSON.stringify({
+          providers: {
+            "managed:kimi-code": {
+              baseUrl: "https://api.kimi.ai/coding/v1",
+              oauth: { storage: "file", key: "oauth/kimi-code-env-other" },
+            },
+          },
+        })) +
+        ');\n  process.exit(0);\n}\nfs.writeFileSync(marker, "1");\n' +
+        delayedScoped(1_500),
+    );
+    const resolver = createKimiRuntimeAuthResolver();
+    const first = resolver.resolveKimiRuntimeAuth({ home });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    writeFileSync(configPath, 'default_model = "b"\n');
+    const changed = await first;
+    expect(changed).toEqual(other);
+    expect(isKimiResolvedAfterConfigChange(changed)).toBe(true);
+
+    const stored = readFileSync(other.credentialPath, "utf8");
+    const gateCalls: string[] = [];
+    await expect(
+      readKimiUsage({
+        runtimeAuth: changed,
+        fetchImpl: recordingFetch(gateCalls),
+        ignoreUnboundFallbackUsage: true,
+      }),
+    ).resolves.toMatchObject({ usage: { status: "error" } });
+    expect(gateCalls).toEqual([]);
+    expect(readFileSync(other.credentialPath, "utf8")).toBe(stored);
+
+    // A later call under the unchanged new config reuses the cached payload
+    // and is bound to the current account as before.
+    const later = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(later).toEqual(other);
+    expect(isKimiResolvedAfterConfigChange(later)).toBe(false);
   }, 10_000);
 
   it("keeps the unbound marker when the cached rediscovery result is reused", async () => {
