@@ -1,5 +1,27 @@
 # Directory Update Log
 
+## 2026-12-25
+
+* **Follow-up к #30: оставшиеся minor-замечания CodeRabbit**:
+  (1) если discovery упал и legacy-файл догадки содержит просроченный
+  `access_token` без `refresh_token`, `readKimiUsage` больше не ходит с ним на
+  endpoint (и не отвечает `expired` или `ok`), а возвращает повторяемую ошибку
+  discovery — то же правило пригодности `hasValidCredential`, что и у health,
+  который в этом случае даёт `unknown`; пригодный legacy-токен по-прежнему
+  используется. (2) Фикстура issue #29 в `kimi-runtime-auth.test.ts` явно
+  задаёт `KIMI_CODE_HOME` на временный home. (3) Запись Fix #29 в этом журнале и
+  аддендум инцидента уточнены: last-good требует совпадения подписи
+  `config.toml`, результат discovery с изменившимся конфигом не запоминается,
+  а ошибка/unknown наступают только когда legacy-учётные данные непригодны.
+  (4) Пробел TTL-кэша закрыт в `f693220` (подпись в записи кэша), но оставался
+  путь успешного результата: вызывающий, дождавшийся discovery, во время
+  которой изменился `config.toml`, получал payload старого конфига. Теперь
+  payload несёт подпись, снятую до старта discovery, и при несовпадении с
+  текущей не маппится: discovery запускается ещё раз для нового конфига, а
+  если конфиг снова изменился — это считается сбоем discovery. Замечание
+  CodeRabbit о работе quota gate после его дедлайна 2,5 с не менялось: оно
+  требует отмены работы конкретного запроса и выходит за рамки этого PR.
+
 ## 2026-12-24
 
 * **Кэш discovery учитывает `config.toml` (ревью Codex на merge #30 в #24)**: TTL-кэш
@@ -39,10 +61,14 @@
   `COMMAND_TIMEOUT_MS = 30 s`), а сам процесс discovery продолжает работать в фоне
   до жёсткого дедлайна 60 с и заполняет кэш и last-good. При сбое или истечении
   ожидания используется последний успешный mapping того же окружения
-  (PATH/HOME/KIMI_CODE_HOME), если его файл учётных данных ещё существует; иначе
-  usage возвращает `error` с сообщением о повторе, а `readKimiAccountFromDisk`
-  бросает `KimiDiscoveryUnavailableError`, что bridge показывает как health
-  `unknown`. Настоящий выход из аккаунта (discovery отработал) по-прежнему
+  (PATH/HOME/KIMI_CODE_HOME), если совпадает подпись SHA-256 `config.toml` и его
+  файл учётных данных ещё существует (результат discovery, во время которого
+  `config.toml` изменился, не запоминается); иначе resolver берёт `api_key` из
+  `config.toml`, а если ключа нет — legacy-путь как догадку. Если в legacy-файле
+  есть пригодные учётные данные, usage и health работают по нему; только если их
+  нет, usage возвращает `error` с сообщением о повторе, а
+  `readKimiAccountFromDisk` бросает `KimiDiscoveryUnavailableError`, что bridge
+  показывает как health `unknown`. Настоящий выход из аккаунта (discovery отработал) по-прежнему
   `unauthenticated`. Очистка процессов (SIGTERM → SIGKILL) и дедлайн quota gate
   2,5 с не менялись. Аддендум в
   [2026-11-28-kimi-scoped-oauth-usage](incidents/2026-11-28-kimi-scoped-oauth-usage.md).

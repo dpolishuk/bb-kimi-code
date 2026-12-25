@@ -910,6 +910,9 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     }
     writeFakeKimi(binDir, kimiBody);
     vi.stubEnv("HOME", home);
+    // Pin KIMI_CODE_HOME to this temp home too, so the fixture does not depend
+    // on the file-level stub and config.toml edits land where the resolver reads.
+    vi.stubEnv("KIMI_CODE_HOME", join(home, ".kimi-code"));
     vi.stubEnv("PATH", binDir);
     vi.stubGlobal(
       "fetch",
@@ -1035,6 +1038,34 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     await expect(readKimiUsage()).resolves.toMatchObject({ usage: { status: "ok" } });
   });
 
+  // CodeRabbit follow-up on PR #30: an expired guessed legacy token without a
+  // refresh token is unusable for health; usage must agree and not probe it.
+  it("returns a retryable usage error when discovery fails and the guessed legacy token is expired without a refresh token", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(legacyPath(), JSON.stringify({ access_token: "stale", expires_at: 1 }));
+    await expect(readKimiUsage()).resolves.toMatchObject({
+      usage: {
+        status: "error",
+        message: "Kimi provider discovery failed; could not determine the credential file. Retry.",
+      },
+    });
+    await expect(readKimiAccountFromDisk()).rejects.toBeInstanceOf(KimiDiscoveryUnavailableError);
+  });
+
+  it("still refreshes an expired guessed legacy token that has a refresh token", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(
+      legacyPath(),
+      JSON.stringify({ access_token: "legacy", refresh_token: "r", expires_at: 1 }),
+    );
+    // Usable by the account rule (refreshable): not turned into a discovery error
+    // before the probe. The refresh endpoint is the stubbed fetch (200 usage body
+    // is not a token response), so the outcome is an error or expired, never the
+    // discovery-failure message.
+    const result = await readKimiUsage();
+    expect(JSON.stringify(result)).not.toContain("could not determine the credential file");
+  });
+
   it("does not reuse a last good mapping after config.toml changed", async () => {
     setup("");
     const configPath = join(home, ".kimi-code", "config.toml");
@@ -1065,10 +1096,47 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     const first = resolver.resolveKimiRuntimeAuth({ home });
     await new Promise((resolve) => setTimeout(resolve, 500));
     writeFileSync(configPath, 'default_model = "b"\n');
-    await expect(first).resolves.toEqual(scopedResult());
+    // The payload describes config "a"; the caller does not map it. It runs
+    // discovery again for config "b", which fails here, so the result is the
+    // legacy guess rather than the stale scoped mapping.
+    const firstResult = await first;
+    expect(firstResult).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(firstResult)).toBe(true);
     const after = await resolver.resolveKimiRuntimeAuth({ home });
     expect(after).toEqual(fallback());
     expect(isKimiDiscoveryGuess(after)).toBe(true);
+  }, 10_000);
+
+  it("maps the fresh discovery when config.toml changed during the previous one", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const marker = join(binDir, "seen");
+    // First discovery is slow and returns the scoped mapping; later ones
+    // return a different scoped credential, as a changed config could.
+    writeFakeKimi(
+      binDir,
+      'const fs = require("node:fs");\nconst marker = ' + JSON.stringify(marker) + ';\n' +
+        'if (fs.existsSync(marker)) {\n  process.stdout.write(' +
+        JSON.stringify(JSON.stringify({
+          providers: {
+            "managed:kimi-code": {
+              baseUrl: "https://api.kimi.ai/coding/v1",
+              oauth: { storage: "file", key: "oauth/kimi-code-env-other" },
+            },
+          },
+        })) +
+        ');\n  process.exit(0);\n}\nfs.writeFileSync(marker, "1");\n' +
+        delayedScoped(1_500),
+    );
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    const first = resolver.resolveKimiRuntimeAuth({ home });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    writeFileSync(configPath, 'default_model = "b"\n');
+    await expect(first).resolves.toEqual({
+      credentialPath: join(home, ".kimi-code", "credentials", "kimi-code-env-other.json"),
+      usageUrl: "https://api.kimi.ai/coding/v1/usages",
+    });
   }, 10_000);
 
   it("reuses a last good mapping while config.toml is unchanged", async () => {

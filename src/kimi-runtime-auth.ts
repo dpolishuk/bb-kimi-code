@@ -91,7 +91,7 @@ export function createKimiRuntimeAuthResolver(
         fingerprint: string;
         configSignature: string;
         expiresAtMs: number;
-        promise: Promise<string>;
+        promise: Promise<DiscoveryResult>;
       }
     | undefined;
   // Last successfully parsed discovery payload per fingerprint. Unlike the TTL
@@ -109,7 +109,7 @@ export function createKimiRuntimeAuthResolver(
   // binary/config environment invalidates immediately, and a failed discovery
   // is never cached, so the next call retries exactly as before the cache
   // existed. Only provider discovery is cached — usage API results never are.
-  const readProviderListCached = (): Promise<string> => {
+  const readProviderListCached = (): Promise<DiscoveryResult> => {
     const fingerprint = discoveryFingerprint();
     const now = Date.now();
     // Signature of the configuration as it is when discovery starts. A cached
@@ -132,7 +132,7 @@ export function createKimiRuntimeAuthResolver(
         // eviction below drops the entry and the next call respawns instead
         // of serving the broken string for the rest of the TTL.
         JSON.parse(raw);
-        return raw;
+        return { raw, configSignature };
       },
     );
     const entry = {
@@ -143,7 +143,7 @@ export function createKimiRuntimeAuthResolver(
     };
     cache = entry;
     promise.then(
-      (raw) => {
+      ({ raw }) => {
         // Remember the payload only if the configuration did not change while
         // discovery ran; otherwise the payload may describe the old config
         // and must not be paired with the new one's signature.
@@ -161,8 +161,10 @@ export function createKimiRuntimeAuthResolver(
   // Callers wait at most waitMs. On expiry the shared discovery keeps running
   // in the background (bounded by the hard deadline and its SIGTERM/SIGKILL
   // cleanup) so its eventual result still fills the cache and last-good.
-  const waitForDiscovery = (promise: Promise<string>): Promise<string> =>
-    new Promise<string>((resolve, reject) => {
+  const waitForDiscovery = (
+    promise: Promise<DiscoveryResult>,
+  ): Promise<DiscoveryResult> =>
+    new Promise<DiscoveryResult>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error("Kimi provider discovery is still running.")),
         waitMs,
@@ -258,11 +260,25 @@ export function createKimiRuntimeAuthResolver(
         }
       };
       try {
-        const raw =
-          options.readProviderList !== undefined
-            ? await options.readProviderList()
-            : await waitForDiscovery(readProviderListCached());
-        return (await mapPayload(raw, home)) ?? (await configFallback());
+        if (options.readProviderList !== undefined) {
+          const raw = await options.readProviderList();
+          return (await mapPayload(raw, home)) ?? (await configFallback());
+        }
+        for (let attempt = 0; ; attempt += 1) {
+          const result = await waitForDiscovery(readProviderListCached());
+          // The payload describes the config as it was when discovery started.
+          // If config.toml changed while discovery ran (or while this caller
+          // waited on a shared in-flight discovery), the payload may select
+          // the previous account's credential or endpoint: do not map it.
+          // Discover again for the new config once; if the config changed
+          // again, treat it as a failed discovery for the current config.
+          if (result.configSignature === discoveryConfigSignature()) {
+            return (await mapPayload(result.raw, home)) ?? (await configFallback());
+          }
+          if (attempt >= 1) {
+            throw new Error("Kimi configuration changed during provider discovery.");
+          }
+        }
       } catch {
         const stale =
           options.readProviderList === undefined
@@ -293,6 +309,13 @@ export function createKimiRuntimeAuthResolver(
       }
     },
   };
+}
+
+// A discovery payload together with the signature of the config.toml taken
+// before that discovery started.
+interface DiscoveryResult {
+  raw: string;
+  configSignature: string;
 }
 
 const sharedResolver = createKimiRuntimeAuthResolver();

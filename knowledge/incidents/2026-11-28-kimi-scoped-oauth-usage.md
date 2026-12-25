@@ -133,10 +133,15 @@ maintenance (health ready + usage окна scoped-аккаунта), quota-gate
   дедлайна 60 с (`PROVIDER_LIST_TIMEOUT_MS`) с прежней очисткой SIGTERM → SIGKILL,
   а результат попадает в TTL-кэш и last-good, поэтому следующий refresh его видит.
 - После сбоя или истечения ожидания берётся последний успешный payload того же
-  fingerprint, если файл учётных данных этого mapping ещё существует.
-- Без mapping результат помечается как догадка (WeakSet). Тогда usage отдаёт
-  `error` («retry»), а health через исключение из `readKimiAccountFromDisk` —
-  `unknown`. Если discovery отработал и входа нет, остаётся `unauthenticated`.
-- Ограничение: если аккаунт сменился, окружение не изменилось, а старый файл
-  учётных данных остался на диске, last-good может указать на прежний файл до
-  следующего успешного discovery.
+  fingerprint, если совпадает подпись SHA-256 `config.toml` (снятая до старта
+  discovery) и файл учётных данных этого mapping ещё существует. Результат
+  discovery, во время которого `config.toml` изменился, не запоминается.
+- Без mapping resolver берёт `api_key` из `config.toml`, если он там есть; иначе
+  legacy-путь помечается как догадка (WeakSet). Если в legacy-файле есть
+  пригодные учётные данные, usage и health работают по нему. Только если их нет,
+  usage отдаёт `error` («retry»), а health через исключение из
+  `readKimiAccountFromDisk` — `unknown`. Если discovery отработал и входа нет,
+  остаётся `unauthenticated`.
+- Ограничение: если аккаунт сменился, а окружение и `config.toml` не
+  изменились, и старый файл учётных данных остался на диске, last-good может
+  указать на прежний файл до следующего успешного discovery.

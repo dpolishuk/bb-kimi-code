@@ -15,6 +15,7 @@ import {
   resolveKimiRuntimeAuth,
   type KimiRuntimeAuth,
 } from "./kimi-runtime-auth.js";
+import { hasValidCredential } from "./kimi-account.js";
 
 interface UsageOptions {
   fetchImpl?: typeof fetch;
@@ -35,9 +36,9 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? Date.now;
   const runtimeAuth = options.runtimeAuth ?? (await resolveKimiRuntimeAuth());
-  const credentials = parseCredentials(
-    options.credentials ?? (await readCredentialsFile(runtimeAuth.credentialPath)),
-  );
+  const rawCredentials =
+    options.credentials ?? (await readCredentialsFile(runtimeAuth.credentialPath));
+  const credentials = parseCredentials(rawCredentials);
   let token = accessTokenOf(credentials);
   if (credentials === undefined || token === undefined) {
     // No OAuth session: a configured API key is a static Bearer token. It has
@@ -55,6 +56,22 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
       );
     }
     return { supported: true, usage: { status: "unauthenticated" } };
+  }
+  // A discovery guess points at the legacy default file. If that file holds an
+  // access token that is expired (or has no expiry) and no refresh token, the
+  // credential is unusable: the account path already treats it so and reports
+  // health "unknown". Without this check the probe would be rejected and usage
+  // would report "expired" instead of the retryable discovery error (#29).
+  if (
+    isKimiDiscoveryGuess(runtimeAuth) &&
+    !hasValidCredential(rawCredentials, now())
+  ) {
+    if (runtimeAuth.apiKey !== undefined) {
+      return await readWithApiKey(fetchImpl, runtimeAuth.usageUrl, runtimeAuth.apiKey);
+    }
+    return errorUsage(
+      "Kimi provider discovery failed; could not determine the credential file. Retry.",
+    );
   }
   const canRefresh = refreshTokenOf(credentials) !== undefined;
   const refresh = (staleAccessToken: string, force: boolean) =>

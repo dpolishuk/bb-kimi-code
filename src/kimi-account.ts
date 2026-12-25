@@ -30,7 +30,7 @@ export function readKimiAccount(
   return null;
 }
 
-function hasValidCredential(
+export function hasValidCredential(
   credentials: string | undefined,
   now: number,
 ): boolean {
