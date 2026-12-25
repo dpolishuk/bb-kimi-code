@@ -27,6 +27,11 @@ interface UsageOptions {
   // whatever the caller: provider/usage carries no flag that separates a
   // user-initiated read from a background maintenance read.
   skipUnboundFallbackRefresh?: boolean;
+  // Quota gate: an unbound fallback may point at another local account, so its
+  // legacy OAuth usage must not veto a turn. With this set, such a read returns
+  // a retryable error instead of the legacy windows (the gate then lets the
+  // turn through). A configured API key is still tried first.
+  ignoreUnboundFallbackUsage?: boolean;
 }
 
 type UsagePayload = Extract<ProviderUsageResult, { supported: true }>["usage"];
@@ -97,10 +102,35 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
       force,
     });
 
+  // The legacy OAuth token of an unbound fallback is not refreshed and may
+  // belong to another local account. A configured API key is the account's own
+  // credential, so try it before giving up on the legacy token.
+  const unboundApiKeyUsage = async (): Promise<ProviderUsageResult | undefined> =>
+    runtimeAuth.apiKey === undefined
+      ? undefined
+      : await readWithApiKey(
+          fetchImpl,
+          runtimeAuth.apiKeyUsageUrl ?? runtimeAuth.usageUrl,
+          runtimeAuth.apiKey,
+        );
+
   let refreshed = false;
   if (unboundFallback && isExpired(credentials, now())) {
-    return errorUsage(
-      "Kimi provider discovery failed; the fallback credential is expired and is not refreshed. Retry.",
+    return (
+      (await unboundApiKeyUsage()) ??
+      errorUsage(
+        "Kimi provider discovery failed; the fallback credential is expired and is not refreshed. Retry.",
+      )
+    );
+  }
+  if (unboundFallback && options.ignoreUnboundFallbackUsage === true) {
+    // The legacy windows are not trusted for gating; the configured API key's
+    // own usage still is.
+    return (
+      (await unboundApiKeyUsage()) ??
+      errorUsage(
+        "Kimi provider discovery failed; the fallback credential is not bound to this account. Retry.",
+      )
     );
   }
   if (canRefresh && needsRefresh(credentials, now())) {
@@ -131,8 +161,11 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
   }
   if (response instanceof Error) return errorUsage(response.message);
   if (isRejected(response) && unboundFallback) {
-    return errorUsage(
-      "Kimi provider discovery failed; the fallback credential was rejected and is not refreshed. Retry.",
+    return (
+      (await unboundApiKeyUsage()) ??
+      errorUsage(
+        "Kimi provider discovery failed; the fallback credential was rejected and is not refreshed. Retry.",
+      )
     );
   }
   if (isRejected(response)) return EXPIRED;

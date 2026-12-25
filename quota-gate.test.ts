@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
@@ -264,6 +268,66 @@ describe("gateQuotaExhaustedTurns", () => {
     try {
       await vi.waitFor(() => expect(stdout.jsonLines().length).toBeGreaterThan(0));
       expect(bridge.lines).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // CodeRabbit review of b84ba20: a turn whose profile is a symlink to the
+  // host profile uses the host profile and is gated like it.
+  it("gates a turn whose Kimi profile is a symlink to the host profile", async () => {
+    const bridge = bridgeRecorder();
+    const wrapped = gateQuotaExhaustedTurns(bridge, {
+      readUsage: async () =>
+        okUsage([{ label: "Weekly limit", usedPercent: 100, resetsAt: "2999-01-01T00:00:00Z" }]),
+    });
+    const root = mkdtempSync(join(tmpdir(), "kimi-quota-gate-"));
+    try {
+      const hostHome = join(root, "host-profile");
+      const link = join(root, "host-profile-link");
+      mkdirSync(hostHome);
+      symlinkSync(hostHome, link, "dir");
+      vi.stubEnv("KIMI_CODE_HOME", hostHome);
+      const line = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "turn/start",
+        params: { threadId: "thr_1", input: [], options: { envVars: { KIMI_CODE_HOME: link } } },
+      });
+      wrapped.handleLine(line);
+      await vi.waitFor(() => expect(stdout.jsonLines().length).toBeGreaterThan(0));
+      expect(bridge.lines).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("still passes a turn whose missing profile path differs from the host profile", async () => {
+    const bridge = bridgeRecorder();
+    let reads = 0;
+    const wrapped = gateQuotaExhaustedTurns(bridge, {
+      readUsage: async () => {
+        reads += 1;
+        return okUsage([{ label: "Weekly limit", usedPercent: 100, resetsAt: "2999-01-01T00:00:00Z" }]);
+      },
+    });
+    vi.stubEnv("KIMI_CODE_HOME", "/tmp/kimi-quota-gate-missing-host");
+    const line = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "turn/start",
+      params: {
+        threadId: "thr_1",
+        input: [],
+        options: { envVars: { KIMI_CODE_HOME: "/tmp/kimi-quota-gate-missing-other" } },
+      },
+    });
+    wrapped.handleLine(line);
+    try {
+      expect(bridge.lines).toEqual([line]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(reads).toBe(0);
     } finally {
       vi.unstubAllEnvs();
     }

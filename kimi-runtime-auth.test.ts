@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1346,5 +1346,222 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
     await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
     await expect(resolver.resolveKimiRuntimeAuth({ home })).resolves.toEqual(scopedResult());
+  });
+  // CodeRabbit review of b84ba20: the unbound marker of a rediscovery result
+  // must survive reuse of that result from the TTL cache or from last-good.
+  const emptyProviders = JSON.stringify(JSON.stringify({ providers: {} }));
+  const apiKeyProvider = JSON.stringify(
+    JSON.stringify({
+      providers: {
+        "managed:kimi-code": { baseUrl: "https://api.kimi.ai/coding/v1", apiKey: "sk-kimi-managed-test" },
+      },
+    }),
+  );
+  // First discovery is slow and scoped; the rediscovery (second spawn) returns
+  // "second", and every later spawn appends to "counter" and fails.
+  const rediscoveryThenFail = (second: string, counter: string) => {
+    const marker = join(binDir, "seen");
+    return (
+      "const fs = require('node:fs');\nconst marker = " + JSON.stringify(marker) + ";\n" +
+      "if (fs.existsSync(marker)) {\n" +
+      "  if (fs.readFileSync(marker, 'utf8') === '1') {\n    fs.writeFileSync(marker, '2');\n" +
+      "    process.stdout.write(" + second + ");\n    process.exit(0);\n  }\n" +
+      "  fs.appendFileSync(" + JSON.stringify(counter) + ", 'x');\n  process.exit(1);\n}\n" +
+      "fs.writeFileSync(marker, '1');\n" +
+      delayedScoped(1_500)
+    );
+  };
+  const rediscoverAfterConfigChange = async (
+    resolver: ReturnType<typeof createKimiRuntimeAuthResolver>,
+  ) => {
+    const configPath = join(home, ".kimi-code", "config.toml");
+    const first = resolver.resolveKimiRuntimeAuth({ home });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    writeFileSync(configPath, 'default_model = "b"\n');
+    return await first;
+  };
+  const expiredLegacy = () =>
+    JSON.stringify({ access_token: "legacy", refresh_token: "r", expires_at: 1 });
+  const recordingFetch = (calls: string[], body: unknown = { usages: {} }) =>
+    (async (url: string | URL | Request, init?: RequestInit) => {
+      calls.push(String(url) + " " + new Headers(init?.headers).get("authorization"));
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+  const configApiKey = () =>
+    writeFileSync(
+      join(home, ".kimi-code", "config.toml"),
+      '[providers."managed:kimi-code"]\napi_key = "sk-kimi-config-test"\nbase_url = "https://api.kimi.ai/coding/v1"\n',
+    );
+  const okBody = { usages: { limit_5h: { used_ratio: 0.1 } } };
+
+  it("keeps the unbound marker when the cached rediscovery result is reused", async () => {
+    setup("");
+    writeFileSync(join(home, ".kimi-code", "config.toml"), 'default_model = "a"\n');
+    const counter = join(binDir, "later-spawns");
+    writeFakeKimi(binDir, rediscoveryThenFail(emptyProviders, counter));
+    const resolver = createKimiRuntimeAuthResolver();
+    const first = await rediscoverAfterConfigChange(resolver);
+    expect(first).toEqual(fallback());
+    expect(isKimiUnboundFallback(first)).toBe(true);
+
+    // Same config: served from the TTL cache and mapped on attempt 0.
+    const reused = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(reused).toEqual(fallback());
+    expect(existsSync(counter)).toBe(false);
+    expect(isKimiUnboundFallback(reused)).toBe(true);
+
+    const expired = expiredLegacy();
+    writeFileSync(legacyPath(), expired);
+    const calls: string[] = [];
+    await expect(
+      readKimiUsage({ runtimeAuth: reused, fetchImpl: recordingFetch(calls) }),
+    ).resolves.toMatchObject({ usage: { status: "error" } });
+    expect(calls).toEqual([]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  }, 10_000);
+
+  it("keeps the unbound marker when the rediscovery result is reused from last-good", async () => {
+    setup("");
+    writeFileSync(join(home, ".kimi-code", "config.toml"), 'default_model = "a"\n');
+    const counter = join(binDir, "later-spawns");
+    writeFakeKimi(binDir, rediscoveryThenFail(emptyProviders, counter));
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    const first = await rediscoverAfterConfigChange(resolver);
+    expect(isKimiUnboundFallback(first)).toBe(true);
+    // last-good is reused only while its credential file exists.
+    writeFileSync(legacyPath(), expiredLegacy());
+
+    const reused = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(readFileSync(counter, "utf8")).toBe("x");
+    expect(reused).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(reused)).toBe(false);
+    expect(isKimiUnboundFallback(reused)).toBe(true);
+
+    const expired = expiredLegacy();
+    const calls: string[] = [];
+    await expect(
+      readKimiUsage({ runtimeAuth: reused, fetchImpl: recordingFetch(calls) }),
+    ).resolves.toMatchObject({ usage: { status: "error" } });
+    expect(calls).toEqual([]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  }, 10_000);
+
+  it("does not mark a first-discovery legacy result unbound when it is reused from last-good", async () => {
+    setup("");
+    const marker = join(binDir, "seen");
+    writeFakeKimi(
+      binDir,
+      "const fs = require('node:fs');\nconst marker = " + JSON.stringify(marker) + ";\n" +
+        "if (fs.existsSync(marker)) process.exit(1);\nfs.writeFileSync(marker, '1');\n" +
+        "process.stdout.write(" + emptyProviders + ");\n",
+    );
+    writeFileSync(legacyPath(), expiredLegacy());
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    const first = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(isKimiUnboundFallback(first)).toBe(false);
+    const reused = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(reused).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(reused)).toBe(false);
+    expect(isKimiUnboundFallback(reused)).toBe(false);
+  });
+
+  // Re-listed architecture finding: a rediscovery that selects a managed
+  // API-key provider still maps to the legacy default file when it holds an
+  // OAuth token, and that file is not known to belong to the current account.
+  it("marks the legacy file unbound when a rediscovery selects a managed API-key provider", async () => {
+    setup("");
+    writeFileSync(join(home, ".kimi-code", "config.toml"), 'default_model = "a"\n');
+    const counter = join(binDir, "later-spawns");
+    writeFakeKimi(binDir, rediscoveryThenFail(apiKeyProvider, counter));
+    const expired = expiredLegacy();
+    writeFileSync(legacyPath(), expired);
+    const resolver = createKimiRuntimeAuthResolver();
+    const first = await rediscoverAfterConfigChange(resolver);
+    expect(first.credentialPath).toBe(legacyPath());
+    expect(first.apiKey).toBe("sk-kimi-managed-test");
+    expect(isKimiUnboundFallback(first)).toBe(true);
+
+    const reused = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(existsSync(counter)).toBe(false);
+    expect(isKimiUnboundFallback(reused)).toBe(true);
+
+    const calls: string[] = [];
+    await readKimiUsage({ runtimeAuth: first, fetchImpl: recordingFetch(calls, okBody) });
+    expect(calls.some((call) => call.includes("/api/oauth/token"))).toBe(false);
+    expect(calls.some((call) => call.endsWith("Bearer legacy"))).toBe(false);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  }, 10_000);
+
+  // CodeRabbit review of b84ba20: an expired unbound fallback must not hide a
+  // configured API key.
+  it("uses the configured API key when the unbound config fallback's legacy token is expired", async () => {
+    setup("process.exit(1);\n");
+    configApiKey();
+    const expired = expiredLegacy();
+    writeFileSync(legacyPath(), expired);
+    const auth = await resolveKimiRuntimeAuth({ home });
+    expect(auth.apiKey).toBe("sk-kimi-config-test");
+    expect(isKimiUnboundFallback(auth)).toBe(true);
+    expect(isKimiDiscoveryGuess(auth)).toBe(false);
+    const calls: string[] = [];
+    await expect(
+      readKimiUsage({ runtimeAuth: auth, fetchImpl: recordingFetch(calls, okBody) }),
+    ).resolves.toMatchObject({ usage: { status: "ok" } });
+    expect(calls).toEqual(["https://api.kimi.ai/coding/v1/usages Bearer sk-kimi-config-test"]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  });
+
+  it("uses the configured API key when an unbound legacy token is rejected by the usage endpoint", async () => {
+    setup("process.exit(1);\n");
+    configApiKey();
+    const stored = JSON.stringify({ access_token: "legacy", refresh_token: "r", expires_at: 9999999999 });
+    writeFileSync(legacyPath(), stored);
+    const auth = await resolveKimiRuntimeAuth({ home });
+    expect(isKimiUnboundFallback(auth)).toBe(true);
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+      const authorization = new Headers(init?.headers).get("authorization");
+      calls.push(String(url) + " " + authorization);
+      return authorization === "Bearer legacy"
+        ? new Response("{}", { status: 401 })
+        : new Response(JSON.stringify(okBody), { status: 200 });
+    }) as typeof fetch;
+    await expect(readKimiUsage({ runtimeAuth: auth, fetchImpl })).resolves.toMatchObject({
+      usage: { status: "ok" },
+    });
+    expect(calls).toEqual([
+      "https://api.kimi.com/coding/v1/usages Bearer legacy",
+      "https://api.kimi.ai/coding/v1/usages Bearer sk-kimi-config-test",
+    ]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(stored);
+  });
+
+  // Re-listed architecture finding: a legacy account's quota read through an
+  // unbound fallback must not stop a turn.
+  it("does not report unbound fallback legacy usage to the quota gate", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(
+      legacyPath(),
+      JSON.stringify({ access_token: "legacy", refresh_token: "r", expires_at: 9999999999 }),
+    );
+    const auth = await resolveKimiRuntimeAuth({ home });
+    expect(isKimiUnboundFallback(auth)).toBe(true);
+    const exhausted = { usages: { limit_7d: { used_ratio: 1, reset_time: "2999-01-01T00:00:00Z" } } };
+    const plainCalls: string[] = [];
+    // An informational read still reports the legacy windows.
+    await expect(
+      readKimiUsage({ runtimeAuth: auth, fetchImpl: recordingFetch(plainCalls, exhausted) }),
+    ).resolves.toMatchObject({ usage: { status: "ok" } });
+    expect(plainCalls).toHaveLength(1);
+
+    const gateCalls: string[] = [];
+    await expect(
+      readKimiUsage({
+        runtimeAuth: auth,
+        fetchImpl: recordingFetch(gateCalls, exhausted),
+        ignoreUnboundFallbackUsage: true,
+      }),
+    ).resolves.toMatchObject({ usage: { status: "error" } });
+    expect(gateCalls).toEqual([]);
   });
 });

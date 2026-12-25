@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
@@ -36,7 +37,12 @@ export function gateQuotaExhaustedTurns<B extends BridgeLike>(
     return bridge;
   }
   const readUsage =
-    options.readUsage ?? (() => readKimiUsage({ skipUnboundFallbackRefresh: true }));
+    options.readUsage ??
+    (() =>
+      readKimiUsage({
+        skipUnboundFallbackRefresh: true,
+        ignoreUnboundFallbackUsage: true,
+      }));
   const timeoutMs = options.timeoutMs ?? 2_500;
   return {
     ...bridge,
@@ -112,11 +118,22 @@ function turnStartRequest(line: string): TurnStartRequest | undefined {
 // different account, and a host config change during discovery can move the
 // host mapping to yet another scoped credential. Such a turn is not gated on
 // the host account's quota, and its check never refreshes host credentials.
+// A profile directory reached through a symlink is the same profile as its
+// target, so existing directories are compared by their canonical path. A path
+// that does not exist (or cannot be resolved) is compared lexically.
+function canonicalProfilePath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
 function turnUsesHostProfile(params: unknown): boolean {
   try {
     const turnHome = resolveKimiHomeForRequest(params, process.env);
     const hostHome = resolveKimiHomeForRequest(undefined, process.env);
-    return resolve(turnHome) === resolve(hostHome);
+    return canonicalProfilePath(turnHome) === canonicalProfilePath(hostHome);
   } catch {
     return true;
   }
