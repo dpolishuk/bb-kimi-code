@@ -163,11 +163,12 @@ export function createKimiRuntimeAuthResolver(
   // cleanup) so its eventual result still fills the cache and last-good.
   const waitForDiscovery = (
     promise: Promise<DiscoveryResult>,
+    timeoutMs: number = waitMs,
   ): Promise<DiscoveryResult> =>
     new Promise<DiscoveryResult>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new Error("Kimi provider discovery is still running.")),
-        waitMs,
+        timeoutMs,
       );
       timer.unref?.();
       promise.then(
@@ -264,8 +265,20 @@ export function createKimiRuntimeAuthResolver(
           const raw = await options.readProviderList();
           return (await mapPayload(raw, home)) ?? (await configFallback());
         }
+        // One wait budget per resolver call: a rediscovery after a config
+        // change only gets what is left of waitMs, so the caller never waits
+        // longer than the documented bound. The discovery process itself still
+        // continues in the background and fills the cache.
+        const waitDeadlineMs = Date.now() + waitMs;
         for (let attempt = 0; ; attempt += 1) {
-          const result = await waitForDiscovery(readProviderListCached());
+          const remainingMs = waitDeadlineMs - Date.now();
+          if (attempt > 0 && remainingMs <= 0) {
+            throw new Error("Kimi provider discovery wait budget exhausted.");
+          }
+          const result = await waitForDiscovery(
+            readProviderListCached(),
+            Math.max(remainingMs, 0),
+          );
           // The payload describes the config as it was when discovery started.
           // If config.toml changed while discovery ran (or while this caller
           // waited on a shared in-flight discovery), the payload may select

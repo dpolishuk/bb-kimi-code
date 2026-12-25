@@ -1107,6 +1107,32 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     expect(isKimiDiscoveryGuess(after)).toBe(true);
   }, 10_000);
 
+  // Codex review of 815de86: the rediscovery shares the caller's wait budget.
+  it("keeps the total discovery wait within waitMs when config.toml changed mid-discovery", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const marker = join(binDir, "seen");
+    // First discovery answers after 600 ms; later ones take 5 s.
+    writeFakeKimi(
+      binDir,
+      'const fs = require("node:fs");\nconst marker = ' + JSON.stringify(marker) + ';\n' +
+        'if (fs.existsSync(marker)) {\n' + delayedScoped(5_000) + '}\n' +
+        'fs.writeFileSync(marker, "1");\n' +
+        delayedScoped(600),
+    );
+    const resolver = createKimiRuntimeAuthResolver({ waitMs: 1_000, cacheTtlMs: 0 });
+    const started = Date.now();
+    const first = resolver.resolveKimiRuntimeAuth({ home });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    writeFileSync(configPath, 'default_model = "b"\n');
+    const result = await first;
+    const elapsed = Date.now() - started;
+    expect(elapsed).toBeLessThan(1_350);
+    expect(result).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(result)).toBe(true);
+  }, 10_000);
+
   it("maps the fresh discovery when config.toml changed during the previous one", async () => {
     setup("");
     const configPath = join(home, ".kimi-code", "config.toml");
