@@ -316,12 +316,20 @@ export function createKimiRuntimeAuthResolver(
           // Discover again for the new config once; if the config changed
           // again, treat it as a failed discovery for the current config.
           if (result.configSignature === discoveryConfigSignature()) {
-            const mapped =
-              (await mapPayload(result.raw, home)) ?? (await configFallback());
+            const discovered = await mapPayload(result.raw, home);
+            const mapped = discovered ?? (await configFallback());
             // mapPayload and configFallback read files asynchronously; re-check
             // so a config change during that await does not return a mapping
             // of the previous configuration.
             if (result.configSignature === discoveryConfigSignature()) {
+              // A rediscovery runs only because config.toml changed while the
+              // first discovery was pending. If it succeeds but lists no
+              // managed provider, the legacy default credential file (or the
+              // config api_key fallback on it) is not known to belong to the
+              // account this call started for, so it is an unbound fallback.
+              if (attempt > 0 && discovered === undefined) {
+                unboundFallbacks.add(mapped);
+              }
               return mapped;
             }
           }
@@ -361,7 +369,14 @@ export function createKimiRuntimeAuthResolver(
         }
         // An API key in config.toml still authenticates usage without
         // discovery (#24), so it is not a bare guess.
+        const signatureBeforeFallback = discoveryConfigSignature();
         const fromConfig = await configFallback();
+        // configFallback reads config.toml and the default credential file
+        // asynchronously; a config change during those reads makes its key
+        // and endpoint stale, so fall back to the legacy guess instead.
+        if (signatureBeforeFallback !== discoveryConfigSignature()) {
+          return guessedRuntimeAuth(home);
+        }
         if (fromConfig.apiKey !== undefined) {
           unboundFallbacks.add(fromConfig);
           return fromConfig;

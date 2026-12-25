@@ -1088,18 +1088,129 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     await expect(readKimiAccountFromDisk()).rejects.toBeInstanceOf(KimiDiscoveryUnavailableError);
   });
 
-  it("still refreshes an expired guessed legacy token that has a refresh token", async () => {
+  it("does not refresh an expired guessed legacy token even when it has a refresh token", async () => {
     setup("process.exit(1);\n");
-    writeFileSync(
-      legacyPath(),
-      JSON.stringify({ access_token: "legacy", refresh_token: "r", expires_at: 1 }),
-    );
-    // Usable by the account rule (refreshable): not turned into a discovery error
-    // before the probe. The refresh endpoint is the stubbed fetch (200 usage body
-    // is not a token response), so the outcome is an error or expired, never the
-    // discovery-failure message.
+    const expired = JSON.stringify({
+      access_token: "legacy",
+      refresh_token: "r",
+      expires_at: 1,
+    });
+    writeFileSync(legacyPath(), expired);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ usages: {} }), { status: 200 });
+    });
+    // A guessed legacy fallback is unbound and may belong to another local
+    // account, so no usage read (maintenance included) refreshes it.
     const result = await readKimiUsage();
-    expect(JSON.stringify(result)).not.toContain("could not determine the credential file");
+    expect(result).toMatchObject({
+      usage: {
+        status: "error",
+        message:
+          "Kimi provider discovery failed; the fallback credential is expired and is not refreshed. Retry.",
+      },
+    });
+    expect(calls).toEqual([]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  });
+
+  it("does not refresh an unbound legacy fallback that the usage endpoint rejects", async () => {
+    setup("process.exit(1);\n");
+    const stored = JSON.stringify({
+      access_token: "legacy",
+      refresh_token: "r",
+      expires_at: 9999999999,
+    });
+    writeFileSync(legacyPath(), stored);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response("{}", { status: 401 });
+    });
+    const result = await readKimiUsage();
+    expect(result).toMatchObject({
+      usage: {
+        status: "error",
+        message:
+          "Kimi provider discovery failed; the fallback credential was rejected and is not refreshed. Retry.",
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).not.toContain("/api/oauth/token");
+    expect(readFileSync(legacyPath(), "utf8")).toBe(stored);
+  });
+
+  // CodeRabbit review of cf8924a: a rediscovery that succeeds without a
+  // managed provider falls back to the legacy default credential file.
+  it("marks the legacy fallback unbound when a rediscovery after a config change lists no managed provider", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const marker = join(binDir, "seen");
+    writeFakeKimi(
+      binDir,
+      `const fs = require("node:fs");\nconst marker = ${JSON.stringify(marker)};\n` +
+        `if (fs.existsSync(marker)) {\n  process.stdout.write(${JSON.stringify(
+          JSON.stringify({ providers: {} }),
+        )});\n  process.exit(0);\n}\n` +
+        `fs.writeFileSync(marker, "1");\n` +
+        delayedScoped(1_500),
+    );
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    const first = resolver.resolveKimiRuntimeAuth({ home });
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    writeFileSync(configPath, 'default_model = "b"\n');
+    const result = await first;
+    expect(result).toEqual(fallback());
+    expect(isKimiUnboundFallback(result)).toBe(true);
+
+    const expired = JSON.stringify({
+      access_token: "legacy",
+      refresh_token: "r",
+      expires_at: 1,
+    });
+    writeFileSync(legacyPath(), expired);
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ usages: {} }), { status: 200 });
+    }) as typeof fetch;
+    await expect(readKimiUsage({ runtimeAuth: result, fetchImpl })).resolves.toMatchObject({
+      usage: { status: "error" },
+    });
+    expect(calls).toEqual([]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
+  }, 10_000);
+
+  it("does not mark the legacy default unbound when the first discovery lists no managed provider", async () => {
+    setup(`process.stdout.write(${JSON.stringify(JSON.stringify({ providers: {} }))});\n`);
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    const result = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(result).toEqual(fallback());
+    expect(isKimiUnboundFallback(result)).toBe(false);
+  });
+
+  // CodeRabbit review of cf8924a: re-check the config signature on the
+  // failure path before returning the config api_key fallback.
+  it("does not return the config api_key fallback when config.toml changes while it is read", async () => {
+    setup("process.exit(1);\n");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    const toml = '[providers."managed:kimi-code"]\napi_key = "sk-old-config-key"\n';
+    writeFileSync(configPath, toml);
+    const result = await resolveKimiRuntimeAuth({
+      home,
+      readProviderList: async () => {
+        throw new Error("discovery failed");
+      },
+      readConfigToml: async () => {
+        writeFileSync(configPath, 'default_model = "changed"\n');
+        return toml;
+      },
+    });
+    expect(result.apiKey).toBeUndefined();
+    expect(result).toEqual(fallback());
+    expect(isKimiDiscoveryGuess(result)).toBe(true);
   });
 
   // CodeRabbit review of 4378910: turn gating must not refresh (rotate) an

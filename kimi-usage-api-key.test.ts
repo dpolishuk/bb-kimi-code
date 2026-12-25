@@ -283,3 +283,43 @@ describe("Kimi usage binds an OAuth bearer to the OAuth endpoint", () => {
     expect(h.calls).toEqual([{ url: USAGE_URL, authorization: "Bearer oauth-access" }]);
   });
 });
+
+// CodeRabbit review of cf8924a: an API key must not be sent in cleartext to a
+// non-loopback http: endpoint.
+describe("Kimi API-key usage transport", () => {
+  const withUrl = (url: string) => ({
+    credentialPath: "/nonexistent/kimi-code.json",
+    usageUrl: url,
+    apiKey: KEY,
+    apiKeyUsageUrl: url,
+  });
+
+  it("does not send the API key to a plain http endpoint outside loopback", async () => {
+    const h = harness(() => new Response(JSON.stringify(usageBody()), { status: 200 }));
+    const result = await readKimiUsage({
+      fetchImpl: h.fetchImpl,
+      now: () => NOW_MS,
+      runtimeAuth: withUrl("http://kimi.example.test/coding/v1/usages"),
+    });
+    expect(result).toMatchObject({
+      usage: {
+        status: "error",
+        message: "Kimi API key usage endpoint must use https (http is allowed only for localhost).",
+      },
+    });
+    expect(h.calls).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain(KEY);
+  });
+
+  it.each([
+    "http://localhost:8080/v1/usages",
+    "http://127.0.0.1:8080/v1/usages",
+    "http://[::1]:8080/v1/usages",
+    "https://kimi.example.test/coding/v1/usages",
+  ])("sends the API key to %s", async (url) => {
+    const h = harness(() => new Response(JSON.stringify(usageBody()), { status: 200 }));
+    const result = await readKimiUsage({ fetchImpl: h.fetchImpl, now: () => NOW_MS, runtimeAuth: withUrl(url) });
+    expect(result).toMatchObject({ usage: { status: "ok" } });
+    expect(h.calls).toEqual([{ url, authorization: "Bearer " + KEY }]);
+  });
+});
