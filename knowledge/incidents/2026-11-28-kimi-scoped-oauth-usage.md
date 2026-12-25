@@ -134,7 +134,8 @@ maintenance (health ready + usage окна scoped-аккаунта), quota-gate
   а результат попадает в TTL-кэш и last-good, поэтому следующий refresh его видит.
 - После сбоя или истечения ожидания берётся последний успешный payload того же
   fingerprint, если совпадает подпись SHA-256 `config.toml` (снятая до старта
-  discovery) и файл учётных данных этого mapping ещё существует. Результат
+  discovery) и файл учётных данных этого mapping ещё существует либо mapping
+  содержит API-ключ. Результат
   discovery, во время которого `config.toml` изменился, не запоминается.
 - Без mapping resolver берёт `api_key` из `config.toml`, если он там есть; иначе
   legacy-путь помечается как догадка (WeakSet). Если в legacy-файле есть

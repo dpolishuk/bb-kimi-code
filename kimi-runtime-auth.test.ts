@@ -605,6 +605,7 @@ describe("Kimi runtime auth API-key discovery", () => {
       credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
       usageUrl: "https://api.kimi.ai/coding/v1/usages",
       apiKey: KEY,
+      apiKeyEndpoint: true,
     });
   });
 
@@ -663,6 +664,7 @@ describe("Kimi runtime auth API-key discovery", () => {
       credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
       usageUrl: "https://api.kimi.ai/coding/v1/usages",
       apiKey: KEY,
+      apiKeyEndpoint: true,
     });
   });
 
@@ -823,6 +825,7 @@ describe("Kimi config.toml quoted keys", () => {
       credentialPath: join(HOME, ".kimi-code", "credentials", "kimi-code.json"),
       usageUrl: "https://api.kimi.ai/coding/v1/usages",
       apiKey: KEY,
+      apiKeyEndpoint: true,
     });
   });
 

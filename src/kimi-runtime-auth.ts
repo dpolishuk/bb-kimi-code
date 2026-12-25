@@ -42,6 +42,11 @@ export interface KimiRuntimeAuth {
   // `api_key` in config.toml). A secret: it is only ever used as the Bearer
   // token of the usage probe when no OAuth access token is available.
   apiKey?: string;
+  // Set when usageUrl is the API-key provider's endpoint, chosen because the
+  // legacy default credential file held no OAuth token at resolution time. The
+  // usage probe re-reads that file: if an OAuth token appeared meanwhile, it
+  // sends that token to the default OAuth endpoint instead of this one.
+  apiKeyEndpoint?: true;
 }
 
 // Results whose credential path is only the legacy guess made after a failed
@@ -214,7 +219,7 @@ export function createKimiRuntimeAuthResolver(
       // default OAuth usage endpoint.
       if (await hasOAuthAccessToken(fallback.credentialPath)) return withKey(fallback);
       const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
-      return withKey({ ...fallback, usageUrl: `${baseUrl}/usages` });
+      return { ...withKey({ ...fallback, usageUrl: `${baseUrl}/usages` }), apiKeyEndpoint: true };
     }
     const keyName = oauth.key.slice("oauth/".length);
     if (keyName.length === 0 || posix.basename(keyName) !== keyName) {
@@ -255,6 +260,7 @@ export function createKimiRuntimeAuthResolver(
             ...fallback,
             usageUrl,
             apiKey: parsed.apiKey,
+            ...(usageUrl === fallback.usageUrl ? {} : { apiKeyEndpoint: true as const }),
           };
         } catch {
           return fallback;
@@ -286,7 +292,14 @@ export function createKimiRuntimeAuthResolver(
           // Discover again for the new config once; if the config changed
           // again, treat it as a failed discovery for the current config.
           if (result.configSignature === discoveryConfigSignature()) {
-            return (await mapPayload(result.raw, home)) ?? (await configFallback());
+            const mapped =
+              (await mapPayload(result.raw, home)) ?? (await configFallback());
+            // mapPayload and configFallback read files asynchronously; re-check
+            // so a config change during that await does not return a mapping
+            // of the previous configuration.
+            if (result.configSignature === discoveryConfigSignature()) {
+              return mapped;
+            }
           }
           if (attempt >= 1) {
             throw new Error("Kimi configuration changed during provider discovery.");
@@ -306,10 +319,18 @@ export function createKimiRuntimeAuthResolver(
             // Account switch/logout mitigation: a remembered mapping whose
             // credential file no longer exists is not reused. An API-key
             // mapping does not depend on that file (#24).
-            if (existsSync(mapped.credentialPath) || mapped.apiKey !== undefined) {
+            // The signature is checked again after the await above.
+            if (
+              stale.configSignature === discoveryConfigSignature() &&
+              (existsSync(mapped.credentialPath) || mapped.apiKey !== undefined)
+            ) {
               return mapped;
             }
-            lastGood.delete(discoveryFingerprint());
+            // Only drop it when it is stale for the current config (file gone);
+            // if the config changed meanwhile it may still be valid for its own.
+            if (stale.configSignature === discoveryConfigSignature()) {
+              lastGood.delete(discoveryFingerprint());
+            }
           } catch {
             // Unparseable remembered payload: fall through to the guess.
           }

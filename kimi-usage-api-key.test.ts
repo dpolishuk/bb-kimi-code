@@ -242,3 +242,44 @@ describe("Kimi usage with invalid quota entries", () => {
     }
   });
 });
+
+// CodeRabbit review of PR #32 (df08ef6): the resolver picks the API-key
+// endpoint when the legacy file has no OAuth token; if a token shows up before
+// usage reads the file, the OAuth bearer must still go to the OAuth endpoint.
+describe("Kimi usage binds an OAuth bearer to the OAuth endpoint", () => {
+  it("sends a late-appearing OAuth token to the default OAuth endpoint, not the API-key endpoint", async () => {
+    const h = harness(() => new Response(JSON.stringify(usageBody()), { status: 200 }));
+    const result = await readKimiUsage({
+      fetchImpl: h.fetchImpl,
+      now: () => NOW_MS,
+      credentials: oauthJson(),
+      runtimeAuth: { ...runtimeAuth(KEY), apiKeyEndpoint: true },
+    });
+    expect(result).toMatchObject({ usage: { status: "ok" } });
+    expect(h.calls).toEqual([
+      { url: "https://api.kimi.com/coding/v1/usages", authorization: "Bearer oauth-access" },
+    ]);
+  });
+
+  it("still sends the apiKey itself to the API-key endpoint", async () => {
+    const h = harness(() => new Response(JSON.stringify(usageBody()), { status: 200 }));
+    await readKimiUsage({
+      fetchImpl: h.fetchImpl,
+      now: () => NOW_MS,
+      credentials: JSON.stringify({}),
+      runtimeAuth: { ...runtimeAuth(KEY), apiKeyEndpoint: true },
+    });
+    expect(h.calls).toEqual([{ url: USAGE_URL, authorization: "Bearer " + KEY }]);
+  });
+
+  it("keeps a scoped provider endpoint for its OAuth token even when an apiKey is also present", async () => {
+    const h = harness(() => new Response(JSON.stringify(usageBody()), { status: 200 }));
+    await readKimiUsage({
+      fetchImpl: h.fetchImpl,
+      now: () => NOW_MS,
+      credentials: oauthJson(),
+      runtimeAuth: runtimeAuth(KEY),
+    });
+    expect(h.calls).toEqual([{ url: USAGE_URL, authorization: "Bearer oauth-access" }]);
+  });
+});

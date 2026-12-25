@@ -27,6 +27,8 @@ interface UsageOptions {
 type UsagePayload = Extract<ProviderUsageResult, { supported: true }>["usage"];
 type UsageWindow = Extract<UsagePayload, { status: "ok" }>["windows"][number];
 
+const DEFAULT_OAUTH_USAGE_URL = "https://api.kimi.com/coding/v1/usages";
+
 const EXPIRED: ProviderUsageResult = { supported: true, usage: { status: "expired" } };
 
 // Kimi access tokens live 15 minutes and the CLI refreshes them only while it
@@ -98,12 +100,18 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     // A transient failure while the old token still has minutes left: use it.
   }
 
-  let response = await probe(fetchImpl, runtimeAuth.usageUrl, token);
+  // Bind the OAuth bearer to its own endpoint: if this usageUrl was chosen as
+  // the API-key provider's endpoint (no OAuth token in the legacy file when the
+  // resolver looked) and an OAuth token is present now, send it to the default
+  // OAuth endpoint, never to the API-key endpoint.
+  const oauthUsageUrl =
+    runtimeAuth.apiKeyEndpoint === true ? DEFAULT_OAUTH_USAGE_URL : runtimeAuth.usageUrl;
+  let response = await probe(fetchImpl, oauthUsageUrl, token);
   if (isRejected(response) && canRefresh && !refreshed) {
     const outcome = await refresh(token, true);
     if (outcome.kind === "unauthorized") return EXPIRED;
     if (outcome.kind === "failed") return errorUsage(outcome.message);
-    response = await probe(fetchImpl, runtimeAuth.usageUrl, outcome.accessToken);
+    response = await probe(fetchImpl, oauthUsageUrl, outcome.accessToken);
   }
   if (response instanceof Error) return errorUsage(response.message);
   if (isRejected(response)) return EXPIRED;
