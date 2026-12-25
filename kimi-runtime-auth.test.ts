@@ -12,6 +12,7 @@ import { readKimiUsage } from "./src/kimi-usage.js";
 import {
   createKimiRuntimeAuthResolver,
   isKimiDiscoveryGuess,
+  isKimiUnboundFallback,
   resolveKimiRuntimeAuth,
 } from "./src/kimi-runtime-auth.js";
 import { writeFakeKimi } from "./fixtures/fake-kimi-bin.js";
@@ -606,6 +607,7 @@ describe("Kimi runtime auth API-key discovery", () => {
       usageUrl: "https://api.kimi.ai/coding/v1/usages",
       apiKey: KEY,
       apiKeyEndpoint: true,
+      apiKeyUsageUrl: "https://api.kimi.ai/coding/v1/usages",
     });
   });
 
@@ -665,6 +667,7 @@ describe("Kimi runtime auth API-key discovery", () => {
       usageUrl: "https://api.kimi.ai/coding/v1/usages",
       apiKey: KEY,
       apiKeyEndpoint: true,
+      apiKeyUsageUrl: "https://api.kimi.ai/coding/v1/usages",
     });
   });
 
@@ -745,6 +748,7 @@ describe("Kimi runtime auth keeps OAuth credentials bound to their endpoint", ()
         credentialPath: join(home, ".kimi-code", "credentials", "kimi-code.json"),
         usageUrl: DEFAULT_USAGE_URL,
         apiKey: KEY,
+        apiKeyUsageUrl: "https://api.kimi.ai/coding/v1/usages",
       });
 
       let fetched: { url: string; authorization: string | null } | undefined;
@@ -783,6 +787,34 @@ describe("Kimi runtime auth keeps OAuth credentials bound to their endpoint", ()
           credentialPath: join(home, ".kimi-code", "credentials", "kimi-code.json"),
           usageUrl: DEFAULT_USAGE_URL,
           apiKey: KEY,
+          apiKeyUsageUrl: "https://api.kimi.ai/coding/v1/usages",
+        });
+      });
+    }),
+  );
+
+  it(
+    "sends the API key to its own endpoint when the legacy OAuth token disappears after resolution",
+    withHome(oauth, async (home) => {
+      await withApiKeyProfile(async () => {
+        const result = await resolveKimiRuntimeAuth({ home, readProviderList: discoveryFails });
+        expect(result.usageUrl).toBe(DEFAULT_USAGE_URL);
+        expect(result.apiKeyUsageUrl).toBe("https://api.kimi.ai/coding/v1/usages");
+        rmSync(join(home, ".kimi-code", "credentials", "kimi-code.json"));
+        let fetched: { url: string; authorization: string | null } | undefined;
+        await readKimiUsage({
+          runtimeAuth: result,
+          fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+            fetched = {
+              url: String(url),
+              authorization: new Headers(init?.headers).get("authorization"),
+            };
+            return new Response(JSON.stringify({ usages: {} }), { status: 200 });
+          }) as typeof fetch,
+        });
+        expect(fetched).toEqual({
+          url: "https://api.kimi.ai/coding/v1/usages",
+          authorization: "Bearer " + KEY,
         });
       });
     }),
@@ -826,6 +858,7 @@ describe("Kimi config.toml quoted keys", () => {
       usageUrl: "https://api.kimi.ai/coding/v1/usages",
       apiKey: KEY,
       apiKeyEndpoint: true,
+      apiKeyUsageUrl: "https://api.kimi.ai/coding/v1/usages",
     });
   });
 
@@ -1067,6 +1100,33 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     // discovery-failure message.
     const result = await readKimiUsage();
     expect(JSON.stringify(result)).not.toContain("could not determine the credential file");
+  });
+
+  // CodeRabbit review of 4378910: turn gating must not refresh (rotate) an
+  // unbound legacy fallback credential, which may belong to another account.
+  it("does not refresh an unbound legacy fallback credential when probing for turn gating", async () => {
+    setup("process.exit(1);\n");
+    const expired = JSON.stringify({
+      access_token: "legacy-access",
+      refresh_token: "legacy-refresh",
+      expires_at: 1,
+    });
+    writeFileSync(legacyPath(), expired);
+    const auth = await resolveKimiRuntimeAuth({ home });
+    expect(isKimiUnboundFallback(auth)).toBe(true);
+    const calls: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ usages: {} }), { status: 200 });
+    }) as typeof fetch;
+    const gated = await readKimiUsage({
+      runtimeAuth: auth,
+      fetchImpl,
+      skipUnboundFallbackRefresh: true,
+    });
+    expect(gated).toMatchObject({ usage: { status: "error" } });
+    expect(calls).toEqual([]);
+    expect(readFileSync(legacyPath(), "utf8")).toBe(expired);
   });
 
   it("does not reuse a last good mapping after config.toml changed", async () => {

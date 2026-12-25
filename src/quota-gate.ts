@@ -32,7 +32,8 @@ export function gateQuotaExhaustedTurns<B extends BridgeLike>(
   if (options.enabled === false) {
     return bridge;
   }
-  const readUsage = options.readUsage ?? readKimiUsage;
+  const readUsage =
+    options.readUsage ?? (() => readKimiUsage({ skipUnboundFallbackRefresh: true }));
   const timeoutMs = options.timeoutMs ?? 2_500;
   return {
     ...bridge,

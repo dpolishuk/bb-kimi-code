@@ -12,6 +12,7 @@ import {
 } from "./kimi-oauth-refresh.js";
 import {
   isKimiDiscoveryGuess,
+  isKimiUnboundFallback,
   resolveKimiRuntimeAuth,
   type KimiRuntimeAuth,
 } from "./kimi-runtime-auth.js";
@@ -22,6 +23,9 @@ interface UsageOptions {
   credentials?: string;
   runtimeAuth?: KimiRuntimeAuth;
   now?: () => number;
+  // Turn gating (quota gate): a probe of an unbound legacy fallback must not
+  // refresh, and so rotate, credentials that may belong to another account.
+  skipUnboundFallbackRefresh?: boolean;
 }
 
 type UsagePayload = Extract<ProviderUsageResult, { supported: true }>["usage"];
@@ -46,7 +50,7 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     // No OAuth session: a configured API key is a static Bearer token. It has
     // nothing to refresh, so it never touches the OAuth endpoint.
     if (runtimeAuth.apiKey !== undefined) {
-      return await readWithApiKey(fetchImpl, runtimeAuth.usageUrl, runtimeAuth.apiKey);
+      return await readWithApiKey(fetchImpl, runtimeAuth.apiKeyUsageUrl ?? runtimeAuth.usageUrl, runtimeAuth.apiKey);
     }
     // Discovery failed and there is no last-good mapping: the legacy default
     // file being absent, or present without an access token, does not prove
@@ -69,13 +73,16 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     !hasValidCredential(rawCredentials, now())
   ) {
     if (runtimeAuth.apiKey !== undefined) {
-      return await readWithApiKey(fetchImpl, runtimeAuth.usageUrl, runtimeAuth.apiKey);
+      return await readWithApiKey(fetchImpl, runtimeAuth.apiKeyUsageUrl ?? runtimeAuth.usageUrl, runtimeAuth.apiKey);
     }
     return errorUsage(
       "Kimi provider discovery failed; could not determine the credential file. Retry.",
     );
   }
-  const canRefresh = refreshTokenOf(credentials) !== undefined;
+  const unboundGateProbe =
+    options.skipUnboundFallbackRefresh === true && isKimiUnboundFallback(runtimeAuth);
+  const canRefresh =
+    refreshTokenOf(credentials) !== undefined && !unboundGateProbe;
   const refresh = (staleAccessToken: string, force: boolean) =>
     refreshKimiAccessToken({
       credentialPath: runtimeAuth.credentialPath,
@@ -87,6 +94,11 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     });
 
   let refreshed = false;
+  if (unboundGateProbe && isExpired(credentials, now())) {
+    return errorUsage(
+      "Kimi provider discovery failed; the fallback credential is expired and is not refreshed for turn gating. Retry.",
+    );
+  }
   if (canRefresh && needsRefresh(credentials, now())) {
     const outcome = await refresh(token, false);
     if (outcome.kind === "refreshed") {
@@ -114,6 +126,11 @@ export async function readKimiUsage(options: UsageOptions = {}): Promise<Provide
     response = await probe(fetchImpl, oauthUsageUrl, outcome.accessToken);
   }
   if (response instanceof Error) return errorUsage(response.message);
+  if (isRejected(response) && unboundGateProbe) {
+    return errorUsage(
+      "Kimi provider discovery failed; the fallback credential was rejected and is not refreshed for turn gating. Retry.",
+    );
+  }
   if (isRejected(response)) return EXPIRED;
   if (!response.ok) {
     return errorUsage(`usage endpoint returned HTTP ${response.status}`);

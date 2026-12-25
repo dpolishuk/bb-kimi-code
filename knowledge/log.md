@@ -2,6 +2,8 @@
 
 ## 2026-12-25
 
+* **PR #32, ревью CodeRabbit на `4378910`**: (1) endpoint API-ключа хранится отдельно (`apiKeyUsageUrl`) независимо от наличия OAuth-токена в legacy-файле; `readKimiUsage` отправляет API-ключ только на него, поэтому если OAuth-токен исчез после резолва, ключ не уходит на дефолтный OAuth endpoint. OAuth-токен по-прежнему не отправляется на endpoint API-ключа (`apiKeyEndpoint`). (2) Результаты fallback после сбоя discovery (config api_key fallback и legacy-догадка) помечаются как не привязанные к аккаунту сессии (`isKimiUnboundFallback`); quota gate вызывает `readKimiUsage` с `skipUnboundFallbackRefresh` и для таких результатов не обновляет и не ротирует legacy-учётные данные: просроченный или отклонённый токен даёт повторяемую ошибку, gate пропускает ход. Обычный `provider/usage` обновляет как раньше.
+
 * **Follow-up к #30: оставшиеся minor-замечания CodeRabbit**:
   (1) если discovery упал и legacy-файл догадки содержит просроченный
   `access_token` без `refresh_token`, `readKimiUsage` больше не ходит с ним на

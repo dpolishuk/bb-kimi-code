@@ -47,6 +47,19 @@ export interface KimiRuntimeAuth {
   // usage probe re-reads that file: if an OAuth token appeared meanwhile, it
   // sends that token to the default OAuth endpoint instead of this one.
   apiKeyEndpoint?: true;
+  // The API key's own usage endpoint (<baseUrl>/usages of the managed API-key
+  // provider), kept independently of whether an OAuth token is present, so the
+  // key is sent there even if the OAuth token disappears after resolution.
+  apiKeyUsageUrl?: string;
+}
+
+// Results resolved through the legacy default path after discovery failed and
+// no matching last-good mapping existed (config api_key fallback or legacy
+// guess). Their credential file is not bound to the session's account.
+const unboundFallbacks = new WeakSet<KimiRuntimeAuth>();
+
+export function isKimiUnboundFallback(auth: KimiRuntimeAuth): boolean {
+  return unboundFallbacks.has(auth);
 }
 
 // Results whose credential path is only the legacy guess made after a failed
@@ -61,6 +74,7 @@ export function isKimiDiscoveryGuess(auth: KimiRuntimeAuth): boolean {
 function guessedRuntimeAuth(home: string): KimiRuntimeAuth {
   const guess = defaultRuntimeAuth(home);
   discoveryGuesses.add(guess);
+  unboundFallbacks.add(guess);
   return guess;
 }
 
@@ -215,11 +229,19 @@ export function createKimiRuntimeAuthResolver(
       // An API-key provider has no OAuth reference; its own base URL
       // applies. Without a key the legacy default is kept unchanged.
       if (apiKey === undefined) return fallback;
+      const apiKeyUsageUrl =
+        (normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL) + "/usages";
       // An existing OAuth token in the default credential file keeps the
-      // default OAuth usage endpoint.
-      if (await hasOAuthAccessToken(fallback.credentialPath)) return withKey(fallback);
-      const baseUrl = normalizeBaseUrl(provider.baseUrl) ?? DEFAULT_BASE_URL;
-      return { ...withKey({ ...fallback, usageUrl: `${baseUrl}/usages` }), apiKeyEndpoint: true };
+      // default OAuth usage endpoint for that token; the key's own endpoint
+      // is kept separately.
+      if (await hasOAuthAccessToken(fallback.credentialPath)) {
+        return { ...withKey(fallback), apiKeyUsageUrl };
+      }
+      return {
+        ...withKey({ ...fallback, usageUrl: apiKeyUsageUrl }),
+        apiKeyEndpoint: true,
+        apiKeyUsageUrl,
+      };
     }
     const keyName = oauth.key.slice("oauth/".length);
     if (keyName.length === 0 || posix.basename(keyName) !== keyName) {
@@ -253,13 +275,15 @@ export function createKimiRuntimeAuthResolver(
           // default OAuth credential file. If that file holds an OAuth access
           // token, readKimiUsage will send it, so the endpoint must stay the
           // default OAuth one; the API key remains only as the no-OAuth fallback.
+          const apiKeyUsageUrl = (parsed.baseUrl ?? DEFAULT_BASE_URL) + "/usages";
           const usageUrl = (await hasOAuthAccessToken(fallback.credentialPath))
             ? fallback.usageUrl
-            : `${parsed.baseUrl ?? DEFAULT_BASE_URL}/usages`;
+            : apiKeyUsageUrl;
           return {
             ...fallback,
             usageUrl,
             apiKey: parsed.apiKey,
+            apiKeyUsageUrl,
             ...(usageUrl === fallback.usageUrl ? {} : { apiKeyEndpoint: true as const }),
           };
         } catch {
@@ -338,7 +362,10 @@ export function createKimiRuntimeAuthResolver(
         // An API key in config.toml still authenticates usage without
         // discovery (#24), so it is not a bare guess.
         const fromConfig = await configFallback();
-        if (fromConfig.apiKey !== undefined) return fromConfig;
+        if (fromConfig.apiKey !== undefined) {
+          unboundFallbacks.add(fromConfig);
+          return fromConfig;
+        }
         return guessedRuntimeAuth(home);
       }
     },
