@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants as fsConstants, existsSync, mkdtempSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -1513,24 +1514,41 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     const configPath = join(home, ".kimi-code", "config.toml");
     writeFileSync(configPath, 'default_model = "a"\n');
     const started = join(binDir, "started");
+    const release = join(binDir, "release");
+    // The child announces that it started and fails only once the test
+    // releases it, so the config change always happens while it is pending.
     writeFakeKimi(
       binDir,
       "const fs = require('node:fs');\n" +
         "fs.writeFileSync(" + JSON.stringify(started) + ", '1');\n" +
-        "setTimeout(() => process.exit(1), 800);\n",
+        "const poll = setInterval(() => {\n" +
+        "  if (!fs.existsSync(" + JSON.stringify(release) + ")) return;\n" +
+        "  clearInterval(poll);\n" +
+        "  process.exit(1);\n" +
+        "}, 10);\n",
     );
+    const waitForFile = async (path: string) => {
+      const deadline = Date.now() + 8_000;
+      while (!existsSync(path)) {
+        if (Date.now() > deadline) throw new Error("marker not written: " + path);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
     const resolver = createKimiRuntimeAuthResolver();
     const pending = resolver.resolveKimiRuntimeAuth({ home });
-    const deadline = Date.now() + 8_000;
-    while (!existsSync(started)) {
-      if (Date.now() > deadline) throw new Error("discovery did not start");
-      await new Promise((resolve) => setTimeout(resolve, 10));
+    let result: Awaited<typeof pending>;
+    try {
+      await waitForFile(started);
+      writeFileSync(
+        configPath,
+        '[providers."managed:kimi-code"]\napi_key = "sk-kimi-successor-test"\nbase_url = "https://api.kimi.ai/coding/v1"\n',
+      );
+      writeFileSync(release, "1");
+      result = await pending;
+    } finally {
+      writeFileSync(release, "1");
+      await Promise.allSettled([pending]);
     }
-    writeFileSync(
-      configPath,
-      '[providers."managed:kimi-code"]\napi_key = "sk-kimi-successor-test"\nbase_url = "https://api.kimi.ai/coding/v1"\n',
-    );
-    const result = await pending;
     expect(result.apiKey).toBe("sk-kimi-successor-test");
     expect(isKimiResolvedAfterConfigChange(result)).toBe(true);
 
@@ -1544,6 +1562,80 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     ).resolves.toMatchObject({ usage: { status: "error" } });
     expect(gateCalls).toEqual([]);
   }, 10_000);
+
+  // CodeRabbit review of 02a0071: discovery fails while the old config is
+  // still current, and config.toml switches to an API key while the matching
+  // last-good mapping reads the legacy credential file.
+  it("marks the config API-key fallback when config.toml changes while last-good is read", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const marker = join(binDir, "seen");
+    // First discovery succeeds with a managed API-key provider; later ones fail.
+    writeFakeKimi(
+      binDir,
+      "const fs = require('node:fs');\nconst marker = " + JSON.stringify(marker) + ";\n" +
+        "if (fs.existsSync(marker)) process.exit(1);\n" +
+        "fs.writeFileSync(marker, '1');\n" +
+        "process.stdout.write(" + apiKeyProvider + ");\n",
+    );
+    const resolver = createKimiRuntimeAuthResolver({ cacheTtlMs: 0 });
+    const first = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(first.apiKey).toBe("sk-kimi-managed-test");
+
+    // A FIFO as the legacy credential file blocks the asynchronous read that
+    // the remembered API-key mapping performs, until the test opens it.
+    const fifo = legacyPath();
+    rmSync(fifo, { force: true });
+    execFileSync("/usr/bin/mkfifo", [fifo]);
+    const pending = resolver.resolveKimiRuntimeAuth({ home });
+    let settled = false;
+    void pending.then(
+      () => (settled = true),
+      () => (settled = true),
+    );
+    // ENXIO until a reader has opened the FIFO: the mapping is now blocked.
+    const feedFifoUntilSettled = async (beforeFirstWrite?: () => void) => {
+      const deadline = Date.now() + 10_000;
+      let first = true;
+      while (!settled) {
+        if (Date.now() > deadline) throw new Error("resolve did not settle");
+        let writer: number;
+        try {
+          writer = openSync(fifo, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK);
+        } catch {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+          continue;
+        }
+        if (first) {
+          beforeFirstWrite?.();
+          first = false;
+        }
+        writeSync(writer, JSON.stringify({ access_token: "legacy", expires_at: 9999999999 }));
+        closeSync(writer);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    let result: Awaited<typeof pending>;
+    try {
+      // The remembered mapping blocks on its credential read; the config is
+      // switched while it is blocked. The config fallback then reads the
+      // legacy file again, so the FIFO is fed until the resolve settles.
+      await feedFifoUntilSettled(() => {
+        writeFileSync(
+          configPath,
+          '[providers."managed:kimi-code"]\napi_key = "sk-kimi-successor-test"\nbase_url = "https://api.kimi.ai/coding/v1"\n',
+        );
+      });
+      result = await pending;
+    } finally {
+      await feedFifoUntilSettled().catch(() => undefined);
+      await Promise.allSettled([pending]);
+      rmSync(fifo, { force: true });
+    }
+    expect(result.apiKey).toBe("sk-kimi-successor-test");
+    expect(isKimiResolvedAfterConfigChange(result)).toBe(true);
+  }, 15_000);
 
   it("does not mark the config API-key fallback when config.toml is unchanged and discovery fails", async () => {
     setup("process.exit(1);\n");

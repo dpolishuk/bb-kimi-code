@@ -373,9 +373,12 @@ export function createKimiRuntimeAuthResolver(
           }
         }
       } catch {
-        if (discoveryConfigSignature() !== signatureAtCallStart) {
-          configChangedDuringCall = true;
-        }
+        const noteConfigChange = () => {
+          if (discoveryConfigSignature() !== signatureAtCallStart) {
+            configChangedDuringCall = true;
+          }
+        };
+        noteConfigChange();
         const stale =
           options.readProviderList === undefined
             ? lastGood.get(discoveryFingerprint())
@@ -390,6 +393,7 @@ export function createKimiRuntimeAuthResolver(
             // credential file no longer exists is not reused. An API-key
             // mapping does not depend on that file (#24).
             // The signature is checked again after the await above.
+            noteConfigChange();
             if (
               stale.configSignature === discoveryConfigSignature() &&
               (existsSync(mapped.credentialPath) || mapped.apiKey !== undefined)
@@ -421,6 +425,9 @@ export function createKimiRuntimeAuthResolver(
         // configFallback reads config.toml and the default credential file
         // asynchronously; a config change during those reads makes its key
         // and endpoint stale, so fall back to the legacy guess instead.
+        // config.toml may also have changed while the catch path itself ran
+        // (for example while a remembered mapping read the credential file).
+        noteConfigChange();
         if (signatureBeforeFallback !== discoveryConfigSignature()) {
           const guess = guessedRuntimeAuth(home);
           if (configChangedDuringCall) resolvedAfterConfigChange.add(guess);
