@@ -1,5 +1,9 @@
+import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
+
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
 
+import { resolveKimiHomeForRequest } from "./kimi-model-config.js";
 import { readKimiUsage } from "./kimi-usage.js";
 
 // kimi's acp-server answers a quota-exhausted (429) prompt with a bare
@@ -32,13 +36,24 @@ export function gateQuotaExhaustedTurns<B extends BridgeLike>(
   if (options.enabled === false) {
     return bridge;
   }
-  const readUsage = options.readUsage ?? readKimiUsage;
+  const readUsage =
+    options.readUsage ??
+    (() =>
+      readKimiUsage({
+        skipUnboundFallbackRefresh: true,
+        ignoreUnboundFallbackUsage: true,
+      }));
   const timeoutMs = options.timeoutMs ?? 2_500;
   return {
     ...bridge,
     handleLine(line: string) {
-      const requestId = turnStartRequestId(line);
-      if (requestId === undefined) {
+      const request = turnStartRequest(line);
+      if (request === undefined) {
+        bridge.handleLine(line);
+        return;
+      }
+      const requestId = request.id;
+      if (!turnUsesHostProfile(request.params)) {
         bridge.handleLine(line);
         return;
       }
@@ -71,9 +86,15 @@ type TurnStartLine = {
   jsonrpc?: unknown;
   id?: unknown;
   method?: unknown;
+  params?: unknown;
 };
 
-function turnStartRequestId(line: string): unknown | undefined {
+interface TurnStartRequest {
+  id: string | number;
+  params: unknown;
+}
+
+function turnStartRequest(line: string): TurnStartRequest | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -88,8 +109,34 @@ function turnStartRequestId(line: string): unknown | undefined {
     return undefined;
   }
   return typeof request.id === "number" || typeof request.id === "string"
-    ? request.id
+    ? { id: request.id, params: request.params }
     : undefined;
+}
+
+// Usage is resolved from the host process environment. A turn whose launch
+// options pin another Kimi profile (KIMI_CODE_HOME or HOME) may run on a
+// different account, and a host config change during discovery can move the
+// host mapping to yet another scoped credential. Such a turn is not gated on
+// the host account's quota, and its check never refreshes host credentials.
+// A profile directory reached through a symlink is the same profile as its
+// target, so existing directories are compared by their canonical path. A path
+// that does not exist (or cannot be resolved) is compared lexically.
+function canonicalProfilePath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+function turnUsesHostProfile(params: unknown): boolean {
+  try {
+    const turnHome = resolveKimiHomeForRequest(params, process.env);
+    const hostHome = resolveKimiHomeForRequest(undefined, process.env);
+    return canonicalProfilePath(turnHome) === canonicalProfilePath(hostHome);
+  } catch {
+    return true;
+  }
 }
 
 async function decideGate(
