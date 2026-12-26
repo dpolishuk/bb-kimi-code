@@ -1464,14 +1464,24 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
     const resolver = createKimiRuntimeAuthResolver();
     // Caller A starts discovery under config "a".
     const callerA = resolver.resolveKimiRuntimeAuth({ home });
-    await waitForFile(readyA);
-    // The config changes to "b", and caller B starts a first discovery under "b".
-    writeFileSync(configPath, 'default_model = "b"\n');
-    const callerB = resolver.resolveKimiRuntimeAuth({ home });
-    await waitForFile(startedB);
-    // Release A: its scoped result describes config "a", so A retries and joins B.
-    writeFileSync(releaseA, "1");
-    const [a, b] = await Promise.all([callerA, callerB]);
+    let callerB: Promise<unknown> | undefined;
+    let a: Awaited<typeof callerA>;
+    let b: Awaited<typeof callerA>;
+    try {
+      await waitForFile(readyA);
+      // The config changes to "b", and caller B starts a first discovery under "b".
+      writeFileSync(configPath, 'default_model = "b"\n');
+      callerB = resolver.resolveKimiRuntimeAuth({ home });
+      await waitForFile(startedB);
+      // Release A: its scoped result describes config "a", so A retries and joins B.
+      writeFileSync(releaseA, "1");
+      [a, b] = await Promise.all([callerA, callerB as typeof callerA]);
+    } finally {
+      // Always release child A, even when a marker wait failed, and let both
+      // calls settle before afterEach removes the fixture directories.
+      writeFileSync(releaseA, "1");
+      await Promise.allSettled([callerA, callerB ?? Promise.resolve()]);
+    }
     // Exactly two discoveries ran: A's first one and B's one, which A's retry joined.
     expect(readFileSync(counter, "utf8")).toBe("xx");
     expect(b).toEqual(fallback());
@@ -1494,6 +1504,59 @@ describe("issue #29: slow provider discovery on a scoped OAuth login", () => {
   // the result describes the configuration after the change and may belong to
   // a successor account, so the quota gate must not refresh it or use its
   // usage. A later call that starts under the new config is not affected.
+
+  // CodeRabbit review of 092ed50: a discovery that fails (or outlasts the
+  // wait) while config.toml changed never returns a result to compare, so the
+  // catch path must compare against the signature at the start of the call.
+  it("marks the config API-key fallback as resolved after a config change when discovery fails", async () => {
+    setup("");
+    const configPath = join(home, ".kimi-code", "config.toml");
+    writeFileSync(configPath, 'default_model = "a"\n');
+    const started = join(binDir, "started");
+    writeFakeKimi(
+      binDir,
+      "const fs = require('node:fs');\n" +
+        "fs.writeFileSync(" + JSON.stringify(started) + ", '1');\n" +
+        "setTimeout(() => process.exit(1), 800);\n",
+    );
+    const resolver = createKimiRuntimeAuthResolver();
+    const pending = resolver.resolveKimiRuntimeAuth({ home });
+    const deadline = Date.now() + 8_000;
+    while (!existsSync(started)) {
+      if (Date.now() > deadline) throw new Error("discovery did not start");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    writeFileSync(
+      configPath,
+      '[providers."managed:kimi-code"]\napi_key = "sk-kimi-successor-test"\nbase_url = "https://api.kimi.ai/coding/v1"\n',
+    );
+    const result = await pending;
+    expect(result.apiKey).toBe("sk-kimi-successor-test");
+    expect(isKimiResolvedAfterConfigChange(result)).toBe(true);
+
+    const gateCalls: string[] = [];
+    await expect(
+      readKimiUsage({
+        runtimeAuth: result,
+        fetchImpl: recordingFetch(gateCalls),
+        ignoreUnboundFallbackUsage: true,
+      }),
+    ).resolves.toMatchObject({ usage: { status: "error" } });
+    expect(gateCalls).toEqual([]);
+  }, 10_000);
+
+  it("does not mark the config API-key fallback when config.toml is unchanged and discovery fails", async () => {
+    setup("process.exit(1);\n");
+    writeFileSync(
+      join(home, ".kimi-code", "config.toml"),
+      '[providers."managed:kimi-code"]\napi_key = "sk-kimi-config-test"\n',
+    );
+    const resolver = createKimiRuntimeAuthResolver();
+    const result = await resolver.resolveKimiRuntimeAuth({ home });
+    expect(result.apiKey).toBe("sk-kimi-config-test");
+    expect(isKimiResolvedAfterConfigChange(result)).toBe(false);
+  });
+
   it("marks a scoped rediscovery result as resolved after the config change for the quota gate", async () => {
     setup("");
     const configPath = join(home, ".kimi-code", "config.toml");

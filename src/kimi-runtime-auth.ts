@@ -306,6 +306,10 @@ export function createKimiRuntimeAuthResolver(
       // config.toml changed. A last-good mapping used by this call is then
       // judged like a rediscovery result.
       let configChangedDuringCall = false;
+      // config.toml as it was when this call started. A discovery that fails
+      // or outlasts the wait never returns a result to compare, so the catch
+      // path compares against this signature instead.
+      const signatureAtCallStart = discoveryConfigSignature();
       try {
         if (options.readProviderList !== undefined) {
           const raw = await options.readProviderList();
@@ -369,6 +373,9 @@ export function createKimiRuntimeAuthResolver(
           }
         }
       } catch {
+        if (discoveryConfigSignature() !== signatureAtCallStart) {
+          configChangedDuringCall = true;
+        }
         const stale =
           options.readProviderList === undefined
             ? lastGood.get(discoveryFingerprint())
