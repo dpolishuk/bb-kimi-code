@@ -1,3 +1,7 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProviderUsageResult } from "@get-bb/plugin-sdk/provider-bridge";
@@ -213,5 +217,119 @@ describe("gateQuotaExhaustedTurns", () => {
     expect(bridge.lines).toEqual([TURN_START_LINE]);
     await new Promise((r) => setTimeout(r, 10));
     expect(stdout.writes).toEqual([]);
+  });
+
+  // CodeRabbit review of cf8924a: a turn pinned to another Kimi profile is not
+  // gated on the host profile's quota, so the host credentials are not read
+  // or refreshed for it.
+  it("passes a turn pinned to another Kimi profile through without reading host usage", async () => {
+    const bridge = bridgeRecorder();
+    let reads = 0;
+    const wrapped = gateQuotaExhaustedTurns(bridge, {
+      readUsage: async () => {
+        reads += 1;
+        return okUsage([{ label: "Weekly limit", usedPercent: 100, resetsAt: "2999-01-01T00:00:00Z" }]);
+      },
+    });
+    const line = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 8,
+      method: "turn/start",
+      params: {
+        threadId: "thr_1",
+        providerThreadId: "session_1",
+        clientRequestId: "creq abcdefghij0123",
+        input: [{ type: "text", text: "hi" }],
+        options: { envVars: { KIMI_CODE_HOME: "/tmp/another-kimi-profile" } },
+      },
+    });
+    wrapped.handleLine(line);
+    expect(bridge.lines).toEqual([line]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(reads).toBe(0);
+    expect(stdout.writes).toEqual([]);
+  });
+
+  it("still gates a turn whose env names the host Kimi profile", async () => {
+    const bridge = bridgeRecorder();
+    const wrapped = gateQuotaExhaustedTurns(bridge, {
+      readUsage: async () =>
+        okUsage([{ label: "Weekly limit", usedPercent: 100, resetsAt: "2999-01-01T00:00:00Z" }]),
+    });
+    const hostHome = "/tmp/host-kimi-profile";
+    vi.stubEnv("KIMI_CODE_HOME", hostHome);
+    const line = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 9,
+      method: "turn/start",
+      params: { threadId: "thr_1", input: [], options: { envVars: { KIMI_CODE_HOME: hostHome } } },
+    });
+    wrapped.handleLine(line);
+    try {
+      await vi.waitFor(() => expect(stdout.jsonLines().length).toBeGreaterThan(0));
+      expect(bridge.lines).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // CodeRabbit review of b84ba20: a turn whose profile is a symlink to the
+  // host profile uses the host profile and is gated like it.
+  it("gates a turn whose Kimi profile is a symlink to the host profile", async () => {
+    const bridge = bridgeRecorder();
+    const wrapped = gateQuotaExhaustedTurns(bridge, {
+      readUsage: async () =>
+        okUsage([{ label: "Weekly limit", usedPercent: 100, resetsAt: "2999-01-01T00:00:00Z" }]),
+    });
+    const root = mkdtempSync(join(tmpdir(), "kimi-quota-gate-"));
+    try {
+      const hostHome = join(root, "host-profile");
+      const link = join(root, "host-profile-link");
+      mkdirSync(hostHome);
+      symlinkSync(hostHome, link, "dir");
+      vi.stubEnv("KIMI_CODE_HOME", hostHome);
+      const line = JSON.stringify({
+        jsonrpc: "2.0",
+        id: 10,
+        method: "turn/start",
+        params: { threadId: "thr_1", input: [], options: { envVars: { KIMI_CODE_HOME: link } } },
+      });
+      wrapped.handleLine(line);
+      await vi.waitFor(() => expect(stdout.jsonLines().length).toBeGreaterThan(0));
+      expect(bridge.lines).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("still passes a turn whose missing profile path differs from the host profile", async () => {
+    const bridge = bridgeRecorder();
+    let reads = 0;
+    const wrapped = gateQuotaExhaustedTurns(bridge, {
+      readUsage: async () => {
+        reads += 1;
+        return okUsage([{ label: "Weekly limit", usedPercent: 100, resetsAt: "2999-01-01T00:00:00Z" }]);
+      },
+    });
+    vi.stubEnv("KIMI_CODE_HOME", "/tmp/kimi-quota-gate-missing-host");
+    const line = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 11,
+      method: "turn/start",
+      params: {
+        threadId: "thr_1",
+        input: [],
+        options: { envVars: { KIMI_CODE_HOME: "/tmp/kimi-quota-gate-missing-other" } },
+      },
+    });
+    wrapped.handleLine(line);
+    try {
+      expect(bridge.lines).toEqual([line]);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(reads).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
